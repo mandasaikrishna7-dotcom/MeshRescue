@@ -32,12 +32,22 @@ enum class EmergencySeverity(val label: String) {
   MODERATE("Moderate"),
 }
 
-data class EmergencyDraft(
+enum class EmergencyStatus(val label: String) {
+  SAVED_LOCALLY("Saved Locally"),
+  ACKNOWLEDGED("Acknowledged"),
+  IN_PROGRESS("In Progress"),
+  RESOLVED("Resolved"),
+  CANCELLED("Cancelled"),
+}
+
+data class EmergencyRequest(
   val id: String,
   val category: EmergencyCategory,
   val severity: EmergencySeverity,
   val affectedPeople: Int,
   val locationNote: String,
   val details: String,
-  val createdTimeLabel: String,
+  val status: EmergencyStatus,
+  val createdAtEpochMs: Long,
+  val updatedAtEpochMs: Long,
 )

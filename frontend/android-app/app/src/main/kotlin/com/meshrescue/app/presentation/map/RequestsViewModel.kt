@@ -2,16 +2,19 @@ package com.meshrescue.app.presentation.map
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.meshrescue.app.data.repository.AppSessionContainer
-import com.meshrescue.app.data.repository.SessionStateRepository
 import com.meshrescue.app.domain.model.EmergencyCategory
-import com.meshrescue.app.domain.model.EmergencyDraft
+import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
+import com.meshrescue.app.domain.model.EmergencyStatus
+import com.meshrescue.app.domain.repository.EmergencyRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 enum class RequestsFilter(val label: String) {
   ALL("All"),
@@ -22,31 +25,45 @@ enum class RequestsFilter(val label: String) {
 
 data class RequestsUiState(
   val selectedFilter: RequestsFilter = RequestsFilter.ALL,
-  val drafts: List<EmergencyDraft> = emptyList(),
-  val totalSessionCount: Int = 0,
+  val requests: List<EmergencyRequest> = emptyList(),
+  val totalSavedCount: Int = 0,
+  val errorMessage: String? = null,
 )
 
 class RequestsViewModel(
-  sessionRepository: SessionStateRepository = AppSessionContainer.sessionRepository,
+  private val emergencyRepository: EmergencyRepository,
+  private val timeProvider: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
   private val selectedFilter = MutableStateFlow(RequestsFilter.ALL)
+  private val actionError = MutableStateFlow<String?>(null)
+
+  private val repositoryRequests =
+    emergencyRepository
+      .observeAllRequests()
+      .map<List<EmergencyRequest>, Pair<List<EmergencyRequest>, String?>> { list -> list to null }
+      .catch { throwable ->
+        emit(emptyList<EmergencyRequest>() to (throwable.message ?: "Failed to read local requests."))
+      }
 
   val uiState: StateFlow<RequestsUiState> =
     combine(
       selectedFilter,
-      sessionRepository.sessionDrafts,
-    ) { filter, drafts ->
+      repositoryRequests,
+      actionError,
+    ) { filter, requestsAndError, pendingActionError ->
+      val (allRequests, loadError) = requestsAndError
       val filtered =
         when (filter) {
-          RequestsFilter.ALL -> drafts
-          RequestsFilter.CRITICAL -> drafts.filter { it.severity == EmergencySeverity.CRITICAL }
-          RequestsFilter.MEDICAL -> drafts.filter { it.category == EmergencyCategory.MEDICAL }
-          RequestsFilter.SUPPLIES -> drafts.filter { it.category == EmergencyCategory.SUPPLIES }
+          RequestsFilter.ALL -> allRequests
+          RequestsFilter.CRITICAL -> allRequests.filter { it.severity == EmergencySeverity.CRITICAL }
+          RequestsFilter.MEDICAL -> allRequests.filter { it.category == EmergencyCategory.MEDICAL }
+          RequestsFilter.SUPPLIES -> allRequests.filter { it.category == EmergencyCategory.SUPPLIES }
         }
       RequestsUiState(
         selectedFilter = filter,
-        drafts = filtered,
-        totalSessionCount = drafts.size,
+        requests = filtered,
+        totalSavedCount = allRequests.size,
+        errorMessage = pendingActionError ?: loadError,
       )
     }.stateIn(
       scope = viewModelScope,
@@ -56,5 +73,38 @@ class RequestsViewModel(
 
   fun onFilterSelected(filter: RequestsFilter) {
     selectedFilter.value = filter
+  }
+
+  fun onToggleResolved(request: EmergencyRequest) {
+    val nextStatus =
+      if (request.status == EmergencyStatus.RESOLVED) {
+        EmergencyStatus.SAVED_LOCALLY
+      } else {
+        EmergencyStatus.RESOLVED
+      }
+    val updated =
+      request.copy(
+        status = nextStatus,
+        updatedAtEpochMs = timeProvider(),
+      )
+    viewModelScope.launch {
+      actionError.value = null
+      emergencyRepository.updateRequest(updated).onFailure { throwable ->
+        actionError.value = throwable.message ?: "Unable to update request status."
+      }
+    }
+  }
+
+  fun onDeleteRequest(id: String) {
+    viewModelScope.launch {
+      actionError.value = null
+      emergencyRepository.deleteRequest(id).onFailure { throwable ->
+        actionError.value = throwable.message ?: "Unable to delete emergency request."
+      }
+    }
+  }
+
+  fun dismissError() {
+    actionError.value = null
   }
 }

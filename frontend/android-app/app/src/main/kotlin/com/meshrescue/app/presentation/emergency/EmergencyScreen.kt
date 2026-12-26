@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,6 +40,7 @@ import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
 import com.meshrescue.app.domain.model.EmergencyCategory
 import com.meshrescue.app.domain.model.EmergencySeverity
+import com.meshrescue.app.domain.repository.EmergencyRepository
 import com.meshrescue.app.presentation.components.MeshResponsiveScrollColumn
 import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.MeshTopAppBar
@@ -49,6 +49,7 @@ import com.meshrescue.app.presentation.components.StatusTone
 
 @Composable
 fun EmergencyRouteScreen(
+  emergencyRepository: EmergencyRepository,
   isSosPreset: Boolean,
   showBackButton: Boolean,
   onBackClick: () -> Unit,
@@ -56,14 +57,17 @@ fun EmergencyRouteScreen(
   modifier: Modifier = Modifier,
   viewModel: EmergencyViewModel =
     viewModel(key = "emergency_$isSosPreset") {
-      EmergencyViewModel(initialSosPreset = isSosPreset)
+      EmergencyViewModel(
+        emergencyRepository = emergencyRepository,
+        initialSosPreset = isSosPreset,
+      )
     },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   Column(modifier = modifier) {
     MeshTopAppBar(
       title = if (isSosPreset) "Emergency SOS Report" else "Emergency Report",
-      subtitle = "Offline draft composer",
+      subtitle = "Saved persistently offline (Room SQLite)",
       showBackButton = showBackButton,
       onBackClick = onBackClick,
     )
@@ -75,7 +79,7 @@ fun EmergencyRouteScreen(
       onDecrementAffected = viewModel::onDecrementAffected,
       onLocationChanged = viewModel::onLocationChanged,
       onDetailsChanged = viewModel::onDetailsChanged,
-      onSubmitDraft = viewModel::submitLocalDraft,
+      onSubmitRequest = viewModel::submitEmergencyRequest,
       onViewRequestsClick = onViewRequestsClick,
       onDismissBanner = viewModel::dismissSavedBanner,
     )
@@ -92,7 +96,7 @@ internal fun EmergencyScreen(
   onDecrementAffected: () -> Unit,
   onLocationChanged: (String) -> Unit,
   onDetailsChanged: (String) -> Unit,
-  onSubmitDraft: () -> Unit,
+  onSubmitRequest: () -> Unit,
   onViewRequestsClick: () -> Unit,
   onDismissBanner: () -> Unit,
   modifier: Modifier = Modifier,
@@ -100,7 +104,7 @@ internal fun EmergencyScreen(
   val colors = MeshTheme.colors
 
   MeshResponsiveScrollColumn(modifier = modifier) {
-    if (uiState.lastSavedDraft != null) {
+    if (uiState.lastSavedRequest != null) {
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(MeshRadius.md),
@@ -117,15 +121,15 @@ internal fun EmergencyScreen(
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
-              text = "Local Session Draft Saved",
+              text = "Saved Offline to Device Storage",
               style = MaterialTheme.typography.titleSmall,
               color = colors.textPrimary,
             )
-            MeshStatusPill(text = "In Memory", tone = StatusTone.SAFE)
+            MeshStatusPill(text = "Room SQLite", tone = StatusTone.SAFE)
           }
           Text(
             text =
-              "Recorded ${uiState.lastSavedDraft.category.label} report at ${uiState.lastSavedDraft.locationNote}. Persistent Room storage and BLE/Wi-Fi mesh broadcast are not active yet.",
+              "Persisted ${uiState.lastSavedRequest.category.label} request at ${uiState.lastSavedRequest.locationNote}. This record survives app restarts without internet. Peer mesh relay and backend sync are not active yet.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.textPrimary,
           )
@@ -141,6 +145,23 @@ internal fun EmergencyScreen(
             }
           }
         }
+      }
+      Spacer(modifier = Modifier.height(MeshSpacing.lg))
+    }
+
+    if (uiState.saveError != null) {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MeshRadius.md),
+        colors = CardDefaults.cardColors(containerColor = colors.emergencyRedContainer),
+        border = BorderStroke(1.dp, colors.emergencyRed),
+      ) {
+        Text(
+          text = uiState.saveError,
+          style = MaterialTheme.typography.bodyMedium,
+          color = colors.textPrimary,
+          modifier = Modifier.padding(MeshSpacing.lg),
+        )
       }
       Spacer(modifier = Modifier.height(MeshSpacing.lg))
     }
@@ -246,7 +267,7 @@ internal fun EmergencyScreen(
           ) {
             OutlinedButton(
               onClick = onDecrementAffected,
-              enabled = uiState.affectedPeople > 1,
+              enabled = uiState.affectedPeople > 1 && !uiState.isSaving,
               modifier = Modifier.defaultMinSize(minWidth = MeshSize.minTouchTarget, minHeight = MeshSize.minTouchTarget),
               border = BorderStroke(1.dp, colors.borderStrong),
             ) {
@@ -260,6 +281,7 @@ internal fun EmergencyScreen(
             )
             OutlinedButton(
               onClick = onIncrementAffected,
+              enabled = !uiState.isSaving,
               modifier = Modifier.defaultMinSize(minWidth = MeshSize.minTouchTarget, minHeight = MeshSize.minTouchTarget),
               border = BorderStroke(1.dp, colors.borderStrong),
             ) {
@@ -313,7 +335,8 @@ internal fun EmergencyScreen(
         )
 
         Button(
-          onClick = onSubmitDraft,
+          onClick = onSubmitRequest,
+          enabled = !uiState.isSaving,
           modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp),
           shape = RoundedCornerShape(MeshRadius.md),
           colors =
@@ -323,7 +346,7 @@ internal fun EmergencyScreen(
             ),
         ) {
           Text(
-            text = "Save Emergency Draft Locally",
+            text = if (uiState.isSaving) "Saving Offline..." else "Save Emergency Request Offline",
             style = MaterialTheme.typography.labelLarge,
           )
         }
@@ -334,9 +357,9 @@ internal fun EmergencyScreen(
 
     PlannedFeatureNoticeCard(
       title = "Offline Mesh Broadcast & Backend Relay",
-      milestoneLabel = "Milestones 2, 4 & 6",
+      milestoneLabel = "Milestones 4 & 6",
       description =
-        "Currently saves validated reports in session memory only. Room SQLite persistence, Bluetooth/Wi-Fi Direct peer forwarding, and Spring Boot synchronization will connect directly to this form.",
+        "Requests are persisted locally in Room SQLite and survive app restarts. Bluetooth/Wi-Fi Direct peer forwarding and Spring Boot synchronization will build on this local store.",
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
@@ -355,7 +378,7 @@ private fun EmergencyScreenPreview() {
       onDecrementAffected = {},
       onLocationChanged = {},
       onDetailsChanged = {},
-      onSubmitDraft = {},
+      onSubmitRequest = {},
       onViewRequestsClick = {},
       onDismissBanner = {},
     )

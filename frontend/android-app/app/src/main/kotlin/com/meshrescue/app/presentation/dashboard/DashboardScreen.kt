@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -35,8 +36,11 @@ import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
-import com.meshrescue.app.domain.model.EmergencyDraft
+import com.meshrescue.app.core.util.formatLocalTime
+import com.meshrescue.app.data.repository.SessionStateRepository
+import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.UserRole
+import com.meshrescue.app.domain.repository.EmergencyRepository
 import com.meshrescue.app.presentation.components.MeshResponsiveScrollColumn
 import com.meshrescue.app.presentation.components.MeshSectionHeader
 import com.meshrescue.app.presentation.components.MeshStatusPill
@@ -46,13 +50,16 @@ import com.meshrescue.app.presentation.components.StatusTone
 
 @Composable
 fun DashboardRouteScreen(
+  emergencyRepository: EmergencyRepository,
+  sessionRepository: SessionStateRepository,
   onSosClick: () -> Unit,
   onSendSosClick: () -> Unit,
   onNearbyRequestsClick: () -> Unit,
   onVolunteerClick: () -> Unit,
   onOfflineNetworkClick: () -> Unit,
   modifier: Modifier = Modifier,
-  viewModel: DashboardViewModel = viewModel { DashboardViewModel() },
+  viewModel: DashboardViewModel =
+    viewModel { DashboardViewModel(emergencyRepository, sessionRepository) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   DashboardScreen(
@@ -84,6 +91,7 @@ internal fun DashboardScreen(
     EmergencyNetworkStatusCard(
       volunteerAvailable = uiState.volunteerAvailable,
       activeRole = uiState.activeRole,
+      hasStorageError = uiState.storageError != null,
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
@@ -110,15 +118,16 @@ internal fun DashboardScreen(
 
     MeshSectionHeader(
       title = "Emergency Activity Summary",
-      trailingLabel = "Session only",
+      trailingLabel = "Offline SQLite",
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.md))
 
     ActivitySummaryCard(
-      sessionDraftCount = uiState.sessionDraftCount,
-      criticalDraftCount = uiState.criticalDraftCount,
-      latestDraft = uiState.latestDraft,
+      savedRequestCount = uiState.savedRequestCount,
+      criticalRequestCount = uiState.criticalRequestCount,
+      latestRequest = uiState.latestRequest,
+      storageError = uiState.storageError,
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
@@ -183,6 +192,7 @@ private fun DashboardHeader(activeRole: UserRole) {
 private fun EmergencyNetworkStatusCard(
   volunteerAvailable: Boolean,
   activeRole: UserRole,
+  hasStorageError: Boolean,
 ) {
   val colors = MeshTheme.colors
   Card(
@@ -205,11 +215,16 @@ private fun EmergencyNetworkStatusCard(
           style = MaterialTheme.typography.titleSmall,
           color = colors.textPrimary,
         )
-        MeshStatusPill(text = "Device Ready", tone = StatusTone.SAFE)
+        MeshStatusPill(text = "Offline Ready", tone = StatusTone.SAFE)
       }
 
       HorizontalDivider(color = colors.borderSubtle)
 
+      StatusRow(
+        label = "Local Persistence (Room)",
+        value = if (hasStorageError) "Storage Error" else "Active • SQLite Offline",
+        tone = if (hasStorageError) StatusTone.EMERGENCY else StatusTone.SAFE,
+      )
       StatusRow(
         label = "Backend API Sync",
         value = "Offline Mode (Not Configured)",
@@ -220,15 +235,10 @@ private fun EmergencyNetworkStatusCard(
         value = "Planned (Milestone 4)",
         tone = StatusTone.MUTED,
       )
-      StatusRow(
-        label = "Local Persistence (Room)",
-        value = "Session Preview (Milestone 2)",
-        tone = StatusTone.MUTED,
-      )
       if (activeRole == UserRole.VOLUNTEER) {
         StatusRow(
           label = "Responder Readiness",
-          value = if (volunteerAvailable) "Available (Local)" else "Standby",
+          value = if (volunteerAvailable) "Available (Session)" else "Standby",
           tone = if (volunteerAvailable) StatusTone.SAFE else StatusTone.MUTED,
         )
       }
@@ -243,7 +253,7 @@ private fun StatusRow(
   tone: StatusTone,
 ) {
   val colors = MeshTheme.colors
-  val dotColor =
+  val valueColor =
     when (tone) {
       StatusTone.SAFE -> colors.safeTeal
       StatusTone.WARNING -> colors.warningAmber
@@ -266,7 +276,7 @@ private fun StatusRow(
     Text(
       text = value,
       style = MaterialTheme.typography.labelMedium,
-      color = dotColor,
+      color = valueColor,
     )
   }
 }
@@ -296,7 +306,7 @@ private fun QuickActionsGrid(
         )
         QuickActionCard(
           title = "Nearby Requests",
-          subtitle = "View drafts & map",
+          subtitle = "Saved alerts & map",
           iconRes = R.drawable.ic_nav_requests,
           accentColor = colors.safeTeal,
           onClick = onNearbyRequestsClick,
@@ -335,7 +345,7 @@ private fun QuickActionsGrid(
           )
           QuickActionCard(
             title = "Nearby Requests",
-            subtitle = "View drafts & map",
+            subtitle = "Saved alerts & map",
             iconRes = R.drawable.ic_nav_requests,
             accentColor = colors.safeTeal,
             onClick = onNearbyRequestsClick,
@@ -370,9 +380,10 @@ private fun QuickActionsGrid(
 
 @Composable
 private fun ActivitySummaryCard(
-  sessionDraftCount: Int,
-  criticalDraftCount: Int,
-  latestDraft: EmergencyDraft?,
+  savedRequestCount: Int,
+  criticalRequestCount: Int,
+  latestRequest: EmergencyRequest?,
+  storageError: String?,
 ) {
   val colors = MeshTheme.colors
   Card(
@@ -390,14 +401,14 @@ private fun ActivitySummaryCard(
         horizontalArrangement = Arrangement.spacedBy(MeshSpacing.md),
       ) {
         SummaryMetricTile(
-          label = "Session Drafts",
-          value = sessionDraftCount.toString(),
+          label = "Saved Offline",
+          value = savedRequestCount.toString(),
           accentColor = colors.safeTeal,
           modifier = Modifier.weight(1f),
         )
         SummaryMetricTile(
           label = "Critical SOS",
-          value = criticalDraftCount.toString(),
+          value = criticalRequestCount.toString(),
           accentColor = colors.emergencyRed,
           modifier = Modifier.weight(1f),
         )
@@ -411,25 +422,35 @@ private fun ActivitySummaryCard(
 
       HorizontalDivider(color = colors.borderSubtle)
 
-      if (latestDraft == null) {
-        Text(
-          text =
-            "No emergency drafts recorded in this session yet. Persistent local alerts (Room) and live peer-to-peer relays will appear here once storage and mesh transport milestones are implemented.",
-          style = MaterialTheme.typography.bodySmall,
-          color = colors.textSecondary,
-        )
-      } else {
-        Text(
-          text = "Latest Local Draft: ${latestDraft.category.label} (${latestDraft.severity.label})",
-          style = MaterialTheme.typography.titleSmall,
-          color = colors.textPrimary,
-        )
-        Text(
-          text =
-            "${latestDraft.locationNote} • ${latestDraft.affectedPeople} affected • Saved at ${latestDraft.createdTimeLabel} (session memory only)",
-          style = MaterialTheme.typography.bodySmall,
-          color = colors.textSecondary,
-        )
+      when {
+        storageError != null -> {
+          Text(
+            text = storageError,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.emergencyRed,
+          )
+        }
+        latestRequest == null -> {
+          Text(
+            text =
+              "No offline emergency requests saved on this device yet. Reports you create are persisted locally in Room SQLite without requiring internet.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+          )
+        }
+        else -> {
+          Text(
+            text = "Latest Saved: ${latestRequest.category.label} (${latestRequest.severity.label})",
+            style = MaterialTheme.typography.titleSmall,
+            color = colors.textPrimary,
+          )
+          Text(
+            text =
+              "${latestRequest.locationNote} • ${latestRequest.affectedPeople} affected • ${latestRequest.status.label} (${formatLocalTime(latestRequest.createdAtEpochMs)})",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary,
+          )
+        }
       }
     }
   }
@@ -439,7 +460,7 @@ private fun ActivitySummaryCard(
 private fun SummaryMetricTile(
   label: String,
   value: String,
-  accentColor: androidx.compose.ui.graphics.Color,
+  accentColor: Color,
   modifier: Modifier = Modifier,
 ) {
   val colors = MeshTheme.colors

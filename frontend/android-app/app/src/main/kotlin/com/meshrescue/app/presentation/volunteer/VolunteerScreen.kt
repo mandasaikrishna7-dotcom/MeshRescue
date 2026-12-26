@@ -32,6 +32,7 @@ import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
+import com.meshrescue.app.data.repository.SessionStateRepository
 import com.meshrescue.app.presentation.components.MeshResponsiveScrollColumn
 import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.MeshTopAppBar
@@ -40,10 +41,11 @@ import com.meshrescue.app.presentation.components.StatusTone
 
 @Composable
 fun VolunteerRouteScreen(
+  sessionRepository: SessionStateRepository,
   showBackButton: Boolean,
   onBackClick: () -> Unit,
   modifier: Modifier = Modifier,
-  viewModel: VolunteerViewModel = viewModel { VolunteerViewModel() },
+  viewModel: VolunteerViewModel = viewModel { VolunteerViewModel(sessionRepository) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   Column(modifier = modifier) {
@@ -152,9 +154,9 @@ internal fun VolunteerScreen(
 
     PlannedFeatureNoticeCard(
       title = "Assigned Rescue Tasks & Dispatch Queue",
-      milestoneLabel = "Milestones 2 & 5",
+      milestoneLabel = "Milestones 3 & 5",
       description =
-        "Offline Room task storage, rescue check-ins, and team assignments will appear here once database and task repositories are built.",
+        "Volunteer rescue check-ins, assigned team tasks, and responder dispatch workflows will build on top of the local Room database.",
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.md))

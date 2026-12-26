@@ -1,19 +1,18 @@
 package com.meshrescue.app.presentation.emergency
 
 import androidx.lifecycle.ViewModel
-import com.meshrescue.app.data.repository.AppSessionContainer
-import com.meshrescue.app.data.repository.SessionStateRepository
+import androidx.lifecycle.viewModelScope
 import com.meshrescue.app.domain.model.EmergencyCategory
-import com.meshrescue.app.domain.model.EmergencyDraft
+import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.meshrescue.app.domain.model.EmergencyStatus
+import com.meshrescue.app.domain.repository.EmergencyRepository
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 data class EmergencyFormUiState(
   val category: EmergencyCategory = EmergencyCategory.RESCUE,
@@ -23,12 +22,16 @@ data class EmergencyFormUiState(
   val details: String = "",
   val locationError: String? = null,
   val detailsError: String? = null,
-  val lastSavedDraft: EmergencyDraft? = null,
+  val isSaving: Boolean = false,
+  val saveError: String? = null,
+  val lastSavedRequest: EmergencyRequest? = null,
 )
 
 class EmergencyViewModel(
-  private val sessionRepository: SessionStateRepository = AppSessionContainer.sessionRepository,
+  private val emergencyRepository: EmergencyRepository,
   initialSosPreset: Boolean = false,
+  private val timeProvider: () -> Long = System::currentTimeMillis,
+  private val idGenerator: () -> String = { UUID.randomUUID().toString() },
 ) : ViewModel() {
   private val _uiState =
     MutableStateFlow(
@@ -55,15 +58,17 @@ class EmergencyViewModel(
   }
 
   fun onLocationChanged(value: String) {
-    _uiState.update { it.copy(locationNote = value, locationError = null) }
+    _uiState.update { it.copy(locationNote = value, locationError = null, saveError = null) }
   }
 
   fun onDetailsChanged(value: String) {
-    _uiState.update { it.copy(details = value, detailsError = null) }
+    _uiState.update { it.copy(details = value, detailsError = null, saveError = null) }
   }
 
-  fun submitLocalDraft() {
+  fun submitEmergencyRequest() {
     val current = _uiState.value
+    if (current.isSaving) return
+
     val trimmedLocation = current.locationNote.trim()
     val trimmedDetails = current.details.trim()
 
@@ -79,31 +84,51 @@ class EmergencyViewModel(
       return
     }
 
-    val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-    val draft =
-      EmergencyDraft(
-        id = UUID.randomUUID().toString(),
+    val now = timeProvider()
+    val request =
+      EmergencyRequest(
+        id = idGenerator(),
         category = current.category,
         severity = current.severity,
         affectedPeople = current.affectedPeople,
         locationNote = trimmedLocation,
         details = trimmedDetails,
-        createdTimeLabel = timeLabel,
+        status = EmergencyStatus.SAVED_LOCALLY,
+        createdAtEpochMs = now,
+        updatedAtEpochMs = now,
       )
-    sessionRepository.addEmergencyDraft(draft)
-    _uiState.update {
-      it.copy(
-        locationNote = "",
-        details = "",
-        affectedPeople = 1,
-        locationError = null,
-        detailsError = null,
-        lastSavedDraft = draft,
-      )
+
+    _uiState.update { it.copy(isSaving = true, saveError = null) }
+
+    viewModelScope.launch {
+      emergencyRepository
+        .saveRequest(request)
+        .onSuccess {
+          _uiState.update {
+            it.copy(
+              locationNote = "",
+              details = "",
+              affectedPeople = 1,
+              locationError = null,
+              detailsError = null,
+              isSaving = false,
+              saveError = null,
+              lastSavedRequest = request,
+            )
+          }
+        }.onFailure { throwable ->
+          _uiState.update {
+            it.copy(
+              isSaving = false,
+              saveError =
+                throwable.message ?: "Could not save emergency request to local database.",
+            )
+          }
+        }
     }
   }
 
   fun dismissSavedBanner() {
-    _uiState.update { it.copy(lastSavedDraft = null) }
+    _uiState.update { it.copy(lastSavedRequest = null) }
   }
 }

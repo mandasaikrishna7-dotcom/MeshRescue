@@ -18,10 +18,12 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -37,8 +39,11 @@ import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
-import com.meshrescue.app.domain.model.EmergencyDraft
+import com.meshrescue.app.core.util.formatLocalTime
+import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
+import com.meshrescue.app.domain.model.EmergencyStatus
+import com.meshrescue.app.domain.repository.EmergencyRepository
 import com.meshrescue.app.presentation.components.MeshResponsiveScrollColumn
 import com.meshrescue.app.presentation.components.MeshSectionHeader
 import com.meshrescue.app.presentation.components.MeshStatusPill
@@ -48,17 +53,18 @@ import com.meshrescue.app.presentation.components.StatusTone
 
 @Composable
 fun RequestsRouteScreen(
+  emergencyRepository: EmergencyRepository,
   showBackButton: Boolean,
   onBackClick: () -> Unit,
   onCreateEmergencyClick: () -> Unit,
   modifier: Modifier = Modifier,
-  viewModel: RequestsViewModel = viewModel { RequestsViewModel() },
+  viewModel: RequestsViewModel = viewModel { RequestsViewModel(emergencyRepository) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   Column(modifier = modifier) {
     MeshTopAppBar(
       title = "Nearby Requests & Map",
-      subtitle = "Local session drafts & offline map area",
+      subtitle = "Saved local requests (Room SQLite)",
       showBackButton = showBackButton,
       onBackClick = onBackClick,
     )
@@ -66,6 +72,9 @@ fun RequestsRouteScreen(
       uiState = uiState,
       onFilterSelected = viewModel::onFilterSelected,
       onCreateEmergencyClick = onCreateEmergencyClick,
+      onToggleResolved = viewModel::onToggleResolved,
+      onDeleteRequest = viewModel::onDeleteRequest,
+      onDismissError = viewModel::dismissError,
     )
   }
 }
@@ -76,6 +85,9 @@ internal fun RequestsScreen(
   uiState: RequestsUiState,
   onFilterSelected: (RequestsFilter) -> Unit,
   onCreateEmergencyClick: () -> Unit,
+  onToggleResolved: (EmergencyRequest) -> Unit,
+  onDeleteRequest: (String) -> Unit,
+  onDismissError: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val colors = MeshTheme.colors
@@ -85,9 +97,35 @@ internal fun RequestsScreen(
 
     Spacer(modifier = Modifier.height(MeshSpacing.xl))
 
+    if (uiState.errorMessage != null) {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(MeshRadius.md),
+        colors = CardDefaults.cardColors(containerColor = colors.emergencyRedContainer),
+        border = BorderStroke(1.dp, colors.emergencyRed),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(MeshSpacing.md),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = uiState.errorMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textPrimary,
+            modifier = Modifier.weight(1f),
+          )
+          TextButton(onClick = onDismissError) {
+            Text("Dismiss", color = colors.textPrimary)
+          }
+        }
+      }
+      Spacer(modifier = Modifier.height(MeshSpacing.md))
+    }
+
     MeshSectionHeader(
-      title = "Requests Feed",
-      trailingLabel = "${uiState.totalSessionCount} local",
+      title = "Saved Requests Feed",
+      trailingLabel = "${uiState.totalSavedCount} saved",
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.sm))
@@ -114,7 +152,7 @@ internal fun RequestsScreen(
 
     Spacer(modifier = Modifier.height(MeshSpacing.md))
 
-    if (uiState.drafts.isEmpty()) {
+    if (uiState.requests.isEmpty()) {
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(MeshRadius.md),
@@ -126,13 +164,13 @@ internal fun RequestsScreen(
           verticalArrangement = Arrangement.spacedBy(MeshSpacing.sm),
         ) {
           Text(
-            text = "No Local Requests Matching Filter",
+            text = "No Saved Requests Matching Filter",
             style = MaterialTheme.typography.titleSmall,
             color = colors.textPrimary,
           )
           Text(
             text =
-              "Peer-discovered requests over BLE/Wi-Fi Direct are not active yet. Any emergency draft you save on this device will appear here for testing.",
+              "Peer-discovered requests over BLE/Wi-Fi Direct are not active yet. Emergency requests you save on this device persist offline in Room SQLite and appear here.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -141,14 +179,18 @@ internal fun RequestsScreen(
             onClick = onCreateEmergencyClick,
             border = BorderStroke(1.dp, colors.emergencyRed),
           ) {
-            Text("Create Local Emergency Draft", color = colors.emergencyRed)
+            Text("Create Emergency Request", color = colors.emergencyRed)
           }
         }
       }
     } else {
       Column(verticalArrangement = Arrangement.spacedBy(MeshSpacing.md)) {
-        uiState.drafts.forEach { draft ->
-          SessionDraftCard(draft = draft)
+        uiState.requests.forEach { request ->
+          SavedRequestCard(
+            request = request,
+            onToggleResolved = { onToggleResolved(request) },
+            onDelete = { onDeleteRequest(request.id) },
+          )
         }
       }
     }
@@ -249,13 +291,25 @@ private fun OfflineMapPlaceholderCard() {
 }
 
 @Composable
-private fun SessionDraftCard(draft: EmergencyDraft) {
+private fun SavedRequestCard(
+  request: EmergencyRequest,
+  onToggleResolved: () -> Unit,
+  onDelete: () -> Unit,
+) {
   val colors = MeshTheme.colors
-  val tone =
-    when (draft.severity) {
+  val severityTone =
+    when (request.severity) {
       EmergencySeverity.CRITICAL -> StatusTone.EMERGENCY
       EmergencySeverity.HIGH -> StatusTone.WARNING
       EmergencySeverity.MODERATE -> StatusTone.SAFE
+    }
+  val statusTone =
+    when (request.status) {
+      EmergencyStatus.RESOLVED -> StatusTone.SAFE
+      EmergencyStatus.CANCELLED -> StatusTone.MUTED
+      EmergencyStatus.IN_PROGRESS -> StatusTone.INFO
+      EmergencyStatus.ACKNOWLEDGED -> StatusTone.WARNING
+      EmergencyStatus.SAVED_LOCALLY -> StatusTone.MUTED
     }
 
   Card(
@@ -274,27 +328,52 @@ private fun SessionDraftCard(draft: EmergencyDraft) {
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = draft.category.label,
+          text = request.category.label,
           style = MaterialTheme.typography.titleSmall,
           color = colors.textPrimary,
         )
-        MeshStatusPill(text = draft.severity.label, tone = tone)
+        MeshStatusPill(text = request.severity.label, tone = severityTone)
       }
       Text(
-        text = "${draft.locationNote} • ${draft.affectedPeople} affected",
+        text = "${request.locationNote} • ${request.affectedPeople} affected",
         style = MaterialTheme.typography.bodyMedium,
         color = colors.textPrimary,
       )
       Text(
-        text = draft.details,
+        text = request.details,
         style = MaterialTheme.typography.bodySmall,
         color = colors.textSecondary,
       )
-      Text(
-        text = "Local Session Draft • Created at ${draft.createdTimeLabel} • Not synced",
-        style = MaterialTheme.typography.labelSmall,
-        color = colors.textMuted,
-      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        MeshStatusPill(text = request.status.label, tone = statusTone)
+        Text(
+          text = formatLocalTime(request.createdAtEpochMs),
+          style = MaterialTheme.typography.labelSmall,
+          color = colors.textMuted,
+        )
+      }
+
+      HorizontalDivider(color = colors.borderSubtle)
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.End,
+      ) {
+        TextButton(onClick = onToggleResolved) {
+          Text(
+            text =
+              if (request.status == EmergencyStatus.RESOLVED) "Reopen" else "Mark Resolved",
+            color = colors.safeTeal,
+          )
+        }
+        TextButton(onClick = onDelete) {
+          Text("Delete", color = colors.emergencyRed)
+        }
+      }
     }
   }
 }
@@ -307,6 +386,9 @@ private fun RequestsScreenPreview() {
       uiState = RequestsUiState(),
       onFilterSelected = {},
       onCreateEmergencyClick = {},
+      onToggleResolved = {},
+      onDeleteRequest = {},
+      onDismissError = {},
     )
   }
 }

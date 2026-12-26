@@ -4,11 +4,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.meshrescue.app.core.designsystem.MeshTheme
+import com.meshrescue.app.meshRescueContainer
 import com.meshrescue.app.presentation.components.BottomNavItem
 import com.meshrescue.app.presentation.components.MeshBottomNavigationBar
 import com.meshrescue.app.presentation.dashboard.DashboardRouteScreen
@@ -19,6 +22,8 @@ import com.meshrescue.app.presentation.volunteer.VolunteerRouteScreen
 
 @Composable
 fun MainNavigation(modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val appContainer = remember(context) { context.meshRescueContainer() }
   val backStack = rememberNavBackStack(HomeRoute)
   val currentRoute = backStack.lastOrNull() ?: HomeRoute
   val currentTopLevel = currentRoute.toTopLevelDestination()
@@ -50,6 +55,8 @@ fun MainNavigation(modifier: Modifier = Modifier) {
         entryProvider {
           entry<HomeRoute> {
             DashboardRouteScreen(
+              emergencyRepository = appContainer.emergencyRepository,
+              sessionRepository = appContainer.sessionStateRepository,
               onSosClick = {
                 MeshBackStackOps.openRoute(backStack, EmergencyRoute(isSosPreset = true))
               },
@@ -73,6 +80,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
 
           entry<EmergencyRoute> { route ->
             EmergencyRouteScreen(
+              emergencyRepository = appContainer.emergencyRepository,
               isSosPreset = route.isSosPreset,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },
@@ -84,6 +92,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
 
           entry<RequestsRoute> {
             RequestsRouteScreen(
+              emergencyRepository = appContainer.emergencyRepository,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },
               onCreateEmergencyClick = {
@@ -94,6 +103,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
 
           entry<VolunteerRoute> {
             VolunteerRouteScreen(
+              sessionRepository = appContainer.sessionStateRepository,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },
             )
@@ -101,6 +111,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
 
           entry<SettingsRoute> { route ->
             SettingsRouteScreen(
+              sessionRepository = appContainer.sessionStateRepository,
               highlightNetworkSection = route.highlightNetworkSection,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },

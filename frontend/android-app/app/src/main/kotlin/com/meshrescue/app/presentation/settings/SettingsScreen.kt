@@ -33,6 +33,7 @@ import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
+import com.meshrescue.app.data.repository.SessionStateRepository
 import com.meshrescue.app.domain.model.UserRole
 import com.meshrescue.app.presentation.components.MeshResponsiveScrollColumn
 import com.meshrescue.app.presentation.components.MeshStatusPill
@@ -41,11 +42,12 @@ import com.meshrescue.app.presentation.components.StatusTone
 
 @Composable
 fun SettingsRouteScreen(
+  sessionRepository: SessionStateRepository,
   highlightNetworkSection: Boolean,
   showBackButton: Boolean,
   onBackClick: () -> Unit,
   modifier: Modifier = Modifier,
-  viewModel: SettingsViewModel = viewModel { SettingsViewModel() },
+  viewModel: SettingsViewModel = viewModel { SettingsViewModel(sessionRepository) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   Column(modifier = modifier) {
@@ -215,7 +217,7 @@ internal fun SettingsScreen(
           color = colors.textPrimary,
         )
         Text(
-          text = "MeshRescue Android • Version 1.0 • Offline-First Primary Client",
+          text = "MeshRescue Android • Version 1.0 • Offline-First SQLite (Room)",
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
         )

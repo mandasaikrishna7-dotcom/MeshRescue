@@ -2,7 +2,6 @@ package com.meshrescue.app.presentation.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.meshrescue.app.data.repository.AppSessionContainer
 import com.meshrescue.app.data.repository.SessionStateRepository
 import com.meshrescue.app.domain.model.UserRole
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,7 +17,7 @@ data class SettingsUiState(
 )
 
 class SettingsViewModel(
-  private val sessionRepository: SessionStateRepository = AppSessionContainer.sessionRepository,
+  private val sessionRepository: SessionStateRepository,
 ) : ViewModel() {
   val uiState: StateFlow<SettingsUiState> =
     sessionRepository.selectedRole

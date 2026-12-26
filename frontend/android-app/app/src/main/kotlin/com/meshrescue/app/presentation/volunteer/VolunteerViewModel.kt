@@ -2,7 +2,6 @@ package com.meshrescue.app.presentation.volunteer
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.meshrescue.app.data.repository.AppSessionContainer
 import com.meshrescue.app.data.repository.SessionStateRepository
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +21,7 @@ data class VolunteerUiState(
 )
 
 class VolunteerViewModel(
-  private val sessionRepository: SessionStateRepository = AppSessionContainer.sessionRepository,
+  private val sessionRepository: SessionStateRepository,
 ) : ViewModel() {
   private val capabilityCatalog =
     listOf(
