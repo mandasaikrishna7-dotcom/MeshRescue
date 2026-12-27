@@ -22,6 +22,7 @@ import com.meshrescue.app.domain.model.EmergencyStatus
 import com.meshrescue.app.domain.model.UserRole
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.zip.CRC32
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -313,6 +314,46 @@ class BleProtocolCodecTest {
   }
 
   @Test
+  fun outerFrameCodec_rejectsTruncatedEmptyPayloadBadEncodeVersionsAndDefaultControlLimit() {
+    // 1. Truncated frame (< 12 bytes)
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeOuterFrame(ByteArray(BleProtocolConstants.OUTER_FRAME_OVERHEAD_BYTES - 1))
+    }
+
+    // 2. 12-byte frame with payloadLen = 0 and valid header + CRC32
+    val zeroPayloadFrame = buildRawOuterFrame(BleFrameType.AUTH.code, BleProtocolConstants.PROTOCOL_VERSION_1, ByteArray(0))
+    assertEquals(BleProtocolConstants.OUTER_FRAME_OVERHEAD_BYTES, zeroPayloadFrame.size)
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeOuterFrame(zeroPayloadFrame)
+    }
+
+    // 3. encodeOuterFrame rejects unsupported protocol versions 0 and 2
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeOuterFrame(BleFrameType.TRANSFER_ACK, byteArrayOf(0x01), protocolVersion = 0)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeOuterFrame(BleFrameType.TRANSFER_ACK, byteArrayOf(0x01), protocolVersion = 2)
+    }
+
+    // 4. encodeOuterFrame rejects an empty payload
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeOuterFrame(BleFrameType.AUTH, ByteArray(0))
+    }
+
+    // 5. decodeOuterFrame enforces default 2,060-byte control cap when expectedMaxOuterBytes is omitted
+    val oversizedAuthOuter =
+      buildRawOuterFrame(
+        frameTypeCode = BleFrameType.AUTH.code,
+        version = BleProtocolConstants.PROTOCOL_VERSION_1,
+        payloadBytes = ByteArray(BleProtocolConstants.MAX_CONTROL_PAYLOAD_BYTES + 1) { 0x11 },
+      )
+    assertEquals(BleProtocolConstants.MAX_CONTROL_OUTER_FRAME_BYTES + 1, oversizedAuthOuter.size)
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeOuterFrame(oversizedAuthOuter)
+    }
+  }
+
+  @Test
   fun malformedProtobufAndConstraintViolations_areRejected() {
     // Truncated/malformed protobuf wire bytes
     assertThrows(InvalidProtocolBufferException::class.java) {
@@ -368,6 +409,174 @@ class BleProtocolCodecTest {
   }
 
   @Test
+  fun inventorySummary_rejectsMoreThan64CombinedCriticalAndCandidateIds() {
+    val overLimitSummary =
+      BleInventoryFrame
+        .newBuilder()
+        .setSummary(
+          BleInventoryFrame.InventorySummary
+            .newBuilder()
+            .setInventoryDigest32(0x01020304)
+            .apply {
+              repeat(32) { addCriticalMessageIds(newBinaryUuid()) }
+              repeat(33) { addCandidateMessageIds(newBinaryUuid()) }
+            }.setPageIndex(0)
+            .setHasMorePages(false)
+            .build(),
+        ).build()
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeInventoryFrame(overLimitSummary)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeInventoryFrame(overLimitSummary.toByteArray())
+    }
+  }
+
+  @Test
+  fun wantIds_acceptsExactly64MessageIdsAtRound4() {
+    val maxValidWantIds =
+      BleInventoryFrame
+        .newBuilder()
+        .setWantIds(
+          BleInventoryFrame.WantIds
+            .newBuilder()
+            .apply {
+              repeat(BleProtocolConstants.MAX_INVENTORY_IDS_PER_FRAME) {
+                addWantedMessageIds(newBinaryUuid())
+              }
+            }.setRoundIndex(BleProtocolConstants.MAX_WANT_IDS_ROUNDS_PER_SESSION)
+            .build(),
+        ).build()
+
+    val encoded = BleProtocolCodec.encodeInventoryFrame(maxValidWantIds)
+    val decoded = BleProtocolCodec.decodeInventoryFrame(encoded)
+    assertEquals(maxValidWantIds, decoded)
+    assertEquals(64, decoded.wantIds.wantedMessageIdsCount)
+    assertEquals(4, decoded.wantIds.roundIndex)
+  }
+
+  @Test
+  fun wantIds_rejectsZeroMessageIds() {
+    val emptyWantIds =
+      BleInventoryFrame
+        .newBuilder()
+        .setWantIds(
+          BleInventoryFrame.WantIds
+            .newBuilder()
+            .setRoundIndex(1)
+            .build(),
+        ).build()
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeInventoryFrame(emptyWantIds)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeInventoryFrame(emptyWantIds.toByteArray())
+    }
+  }
+
+  @Test
+  fun wantIds_rejectsZeroRoundIndex() {
+    val zeroRoundWantIds =
+      BleInventoryFrame
+        .newBuilder()
+        .setWantIds(
+          BleInventoryFrame.WantIds
+            .newBuilder()
+            .addWantedMessageIds(newBinaryUuid())
+            .setRoundIndex(0)
+            .build(),
+        ).build()
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeInventoryFrame(zeroRoundWantIds)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeInventoryFrame(zeroRoundWantIds.toByteArray())
+    }
+  }
+
+  @Test
+  fun transferAckFrame_rejectsInvalidBinaryUuidLengthOnEncodeAndDecode() {
+    val malformedAck =
+      BleTransferAckFrame
+        .newBuilder()
+        .setMessageId(ByteString.copyFrom(ByteArray(15) { 0x01 }))
+        .setStatus(BleTransferAckStatus.BLE_TRANSFER_ACK_STATUS_ACCEPTED)
+        .build()
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeTransferAckFrame(malformedAck)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeTransferAckFrame(malformedAck.toByteArray())
+    }
+  }
+
+  @Test
+  fun inventorySummary_rejectsInvalidCriticalAndCandidateBinaryUuidLengths() {
+    val badUuid = ByteString.copyFrom(ByteArray(15) { 0x02 })
+
+    val badCriticalSummary =
+      BleInventoryFrame
+        .newBuilder()
+        .setSummary(
+          BleInventoryFrame.InventorySummary
+            .newBuilder()
+            .setInventoryDigest32(0x11223344)
+            .addCriticalMessageIds(badUuid)
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeInventoryFrame(badCriticalSummary)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeInventoryFrame(badCriticalSummary.toByteArray())
+    }
+
+    val badCandidateSummary =
+      BleInventoryFrame
+        .newBuilder()
+        .setSummary(
+          BleInventoryFrame.InventorySummary
+            .newBuilder()
+            .setInventoryDigest32(0x11223344)
+            .addCriticalMessageIds(newBinaryUuid())
+            .addCandidateMessageIds(badUuid)
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeInventoryFrame(badCandidateSummary)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeInventoryFrame(badCandidateSummary.toByteArray())
+    }
+  }
+
+  @Test
+  fun wantIds_rejectsInvalidBinaryUuidLengthOnEncodeAndDecode() {
+    val badWantIds =
+      BleInventoryFrame
+        .newBuilder()
+        .setWantIds(
+          BleInventoryFrame.WantIds
+            .newBuilder()
+            .addWantedMessageIds(newBinaryUuid())
+            .addWantedMessageIds(ByteString.copyFrom(ByteArray(15) { 0x03 }))
+            .setRoundIndex(1)
+            .build(),
+        ).build()
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeInventoryFrame(badWantIds)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeInventoryFrame(badWantIds.toByteArray())
+    }
+  }
+
+  @Test
   fun unknownProtobufFields_withinBoundsPreserveForwardCompatibility() {
     val signer = SoftwareEcdsaMessageSigner()
     val request = sampleEmergencyRequest(uuidGen.nextId())
@@ -405,6 +614,464 @@ class BleProtocolCodecTest {
       ) + byteArrayOf(0x90.toByte(), 0x03, 0x07)
     val decodedAck = BleProtocolCodec.decodeTransferAckFrame(ackBytesWithUnknown)
     assertEquals(BleTransferAckStatus.BLE_TRANSFER_ACK_STATUS_ACCEPTED, decodedAck.status)
+  }
+
+  @Test
+  fun authFrame_unknownProtobufFieldsWithinBoundsPreserveForwardCompatibility() {
+    val authFrame =
+      BleAuthFrame
+        .newBuilder()
+        .setHelloInit(validHelloInitBuilder().build())
+        .build()
+
+    // Append unknown varint field #50: tag = (50 << 3) | 0 = 400 -> varint [0x90, 0x03], value = 0x2A
+    val unknownFieldBytes = byteArrayOf(0x90.toByte(), 0x03, 0x2A)
+    val encodedWithUnknown = BleProtocolCodec.encodeAuthFrame(authFrame) + unknownFieldBytes
+    assertTrue(encodedWithUnknown.size <= BleProtocolConstants.MAX_CONTROL_PAYLOAD_BYTES)
+
+    val decoded = BleProtocolCodec.decodeAuthFrame(encodedWithUnknown)
+    assertEquals(BleAuthFrame.VariantCase.HELLO_INIT, decoded.variantCase)
+    assertEquals(authFrame.helloInit, decoded.helloInit)
+
+    val reencoded = BleProtocolCodec.encodeAuthFrame(decoded)
+    assertArrayEquals(encodedWithUnknown, reencoded)
+  }
+
+  @Test
+  fun inventoryFrame_unknownProtobufFieldsWithinBoundsPreserveForwardCompatibility() {
+    val summaryFrame =
+      BleInventoryFrame
+        .newBuilder()
+        .setSummary(
+          BleInventoryFrame.InventorySummary
+            .newBuilder()
+            .setInventoryDigest32(0x13572468)
+            .addCriticalMessageIds(newBinaryUuid())
+            .addCandidateMessageIds(newBinaryUuid())
+            .setPageIndex(1)
+            .setHasMorePages(true)
+            .build(),
+        ).build()
+
+    // Append unknown varint field #50: tag = (50 << 3) | 0 = 400 -> varint [0x90, 0x03], value = 0x2A
+    val unknownFieldBytes = byteArrayOf(0x90.toByte(), 0x03, 0x2A)
+    val summaryWithUnknown = BleProtocolCodec.encodeInventoryFrame(summaryFrame) + unknownFieldBytes
+    assertTrue(summaryWithUnknown.size <= BleProtocolConstants.MAX_CONTROL_PAYLOAD_BYTES)
+
+    val decodedSummary = BleProtocolCodec.decodeInventoryFrame(summaryWithUnknown)
+    assertEquals(BleInventoryFrame.VariantCase.SUMMARY, decodedSummary.variantCase)
+    assertEquals(summaryFrame.summary, decodedSummary.summary)
+    assertArrayEquals(summaryWithUnknown, BleProtocolCodec.encodeInventoryFrame(decodedSummary))
+
+    val wantIdsFrame =
+      BleInventoryFrame
+        .newBuilder()
+        .setWantIds(
+          BleInventoryFrame.WantIds
+            .newBuilder()
+            .addWantedMessageIds(newBinaryUuid())
+            .setRoundIndex(2)
+            .build(),
+        ).build()
+    val wantWithUnknown = BleProtocolCodec.encodeInventoryFrame(wantIdsFrame) + unknownFieldBytes
+    assertTrue(wantWithUnknown.size <= BleProtocolConstants.MAX_CONTROL_PAYLOAD_BYTES)
+
+    val decodedWant = BleProtocolCodec.decodeInventoryFrame(wantWithUnknown)
+    assertEquals(BleInventoryFrame.VariantCase.WANT_IDS, decodedWant.variantCase)
+    assertEquals(wantIdsFrame.wantIds, decodedWant.wantIds)
+    assertArrayEquals(wantWithUnknown, BleProtocolCodec.encodeInventoryFrame(decodedWant))
+  }
+
+  @Test
+  fun parseChunkHeader_rejectsShortInputZeroTotalChunksAndOutOfBoundsIndex() {
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.parseChunkHeader(ByteArray(BleProtocolConstants.CHUNK_HEADER_BYTES - 1))
+    }
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.parseChunkHeader(buildChunkHeaderBytes(streamId = 1, chunkIndex = 0, totalChunks = 0))
+    }
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.parseChunkHeader(buildChunkHeaderBytes(streamId = 1, chunkIndex = 4, totalChunks = 4))
+    }
+
+    val valid = BleProtocolCodec.parseChunkHeader(buildChunkHeaderBytes(streamId = 0xABCD, chunkIndex = 3, totalChunks = 4))
+    assertEquals(ChunkHeader(streamId = 0xABCD, chunkIndex = 3, totalChunks = 4), valid)
+  }
+
+  @Test
+  fun parseChunkHeader_enforcesDefaultMaxEncryptedDataChunkCount() {
+    val maxDataHeader =
+      BleProtocolCodec.parseChunkHeader(
+        buildChunkHeaderBytes(
+          streamId = 42,
+          chunkIndex = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_DATA - 1,
+          totalChunks = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_DATA,
+        ),
+      )
+    assertEquals(
+      ChunkHeader(
+        streamId = 42,
+        chunkIndex = 295,
+        totalChunks = 296,
+      ),
+      maxDataHeader,
+    )
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.parseChunkHeader(
+        buildChunkHeaderBytes(
+          streamId = 42,
+          chunkIndex = 0,
+          totalChunks = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_DATA + 1,
+        ),
+      )
+    }
+  }
+
+  @Test
+  fun parseChunkHeader_enforcesEncryptedAndUnencryptedControlChunkLimits() {
+    val maxEncryptedControl =
+      BleProtocolCodec.parseChunkHeader(
+        chunkBytes =
+          buildChunkHeaderBytes(
+            streamId = 7,
+            chunkIndex = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_CONTROL - 1,
+            totalChunks = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_CONTROL,
+          ),
+        maxChunksAllowed = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_CONTROL,
+      )
+    assertEquals(
+      ChunkHeader(streamId = 7, chunkIndex = 149, totalChunks = 150),
+      maxEncryptedControl,
+    )
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.parseChunkHeader(
+        chunkBytes =
+          buildChunkHeaderBytes(
+            streamId = 7,
+            chunkIndex = 0,
+            totalChunks = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_CONTROL + 1,
+          ),
+        maxChunksAllowed = BleProtocolConstants.MAX_CHUNKS_ENCRYPTED_CONTROL,
+      )
+    }
+
+    val maxUnencryptedControl =
+      BleProtocolCodec.parseChunkHeader(
+        chunkBytes =
+          buildChunkHeaderBytes(
+            streamId = 8,
+            chunkIndex = BleProtocolConstants.MAX_CHUNKS_UNENCRYPTED_AUTH - 1,
+            totalChunks = BleProtocolConstants.MAX_CHUNKS_UNENCRYPTED_AUTH,
+          ),
+        maxChunksAllowed = BleProtocolConstants.MAX_CHUNKS_UNENCRYPTED_AUTH,
+      )
+    assertEquals(
+      ChunkHeader(streamId = 8, chunkIndex = 147, totalChunks = 148),
+      maxUnencryptedControl,
+    )
+
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.parseChunkHeader(
+        chunkBytes =
+          buildChunkHeaderBytes(
+            streamId = 8,
+            chunkIndex = 0,
+            totalChunks = BleProtocolConstants.MAX_CHUNKS_UNENCRYPTED_AUTH + 1,
+          ),
+        maxChunksAllowed = BleProtocolConstants.MAX_CHUNKS_UNENCRYPTED_AUTH,
+      )
+    }
+  }
+
+  @Test
+  fun wireEnvelope_rejectsNegativeHopCountOnEncodeAndDecode() {
+    val validEnvelope = createValidEnvelope()
+    val validProto = BleWireEnvelope.parseFrom(BleProtocolCodec.encodeWireEnvelope(validEnvelope))
+
+    val invalidEncode = validEnvelope.copy(hopHeader = validEnvelope.hopHeader.copy(hopCount = -1))
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeWireEnvelope(invalidEncode)
+    }
+
+    val invalidDecodeBytes = validProto.toBuilder().setHopCount(-1).build().toByteArray()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeWireEnvelope(invalidDecodeBytes)
+    }
+  }
+
+  @Test
+  fun wireEnvelope_rejectsZeroRemainingTtlSecondsOnEncodeAndDecode() {
+    val validEnvelope = createValidEnvelope()
+    val validProto = BleWireEnvelope.parseFrom(BleProtocolCodec.encodeWireEnvelope(validEnvelope))
+
+    val invalidEncode = validEnvelope.copy(hopHeader = validEnvelope.hopHeader.copy(remainingTtlSeconds = 0L))
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeWireEnvelope(invalidEncode)
+    }
+
+    val invalidDecodeBytes = validProto.toBuilder().setRemainingTtlSeconds(0L).build().toByteArray()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeWireEnvelope(invalidDecodeBytes)
+    }
+  }
+
+  @Test
+  fun wireEnvelope_rejectsInvalidPreviousHopHeaderHashLengthOnEncodeAndDecode() {
+    val validEnvelope = createValidEnvelope()
+    val validProto = BleWireEnvelope.parseFrom(BleProtocolCodec.encodeWireEnvelope(validEnvelope))
+    val badHash = ByteArray(BleProtocolConstants.SHA256_HASH_BYTES - 1) { 0x5A }
+
+    val invalidEncode = validEnvelope.copy(hopHeader = validEnvelope.hopHeader.copy(previousHopHeaderHash = badHash))
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeWireEnvelope(invalidEncode)
+    }
+
+    val invalidDecodeBytes =
+      validProto
+        .toBuilder()
+        .setPreviousHopHeaderHash(ByteString.copyFrom(badHash))
+        .build()
+        .toByteArray()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeWireEnvelope(invalidDecodeBytes)
+    }
+  }
+
+  @Test
+  fun wireEnvelope_rejectsEmptyOriginPacketRawBytesOnEncodeAndDecode() {
+    val validEnvelope = createValidEnvelope()
+    val validProto = BleWireEnvelope.parseFrom(BleProtocolCodec.encodeWireEnvelope(validEnvelope))
+
+    val invalidEncode = validEnvelope.copy(originPacketRawBytes = ByteArray(0))
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeWireEnvelope(invalidEncode)
+    }
+
+    val invalidDecodeBytes =
+      validProto
+        .toBuilder()
+        .setOriginPacketRawBytes(ByteString.EMPTY)
+        .build()
+        .toByteArray()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeWireEnvelope(invalidDecodeBytes)
+    }
+  }
+
+  @Test
+  fun authFrame_rejectsInvalidPeerRolesInHelloInitAndHelloChallenge() {
+    val badInit =
+      BleAuthFrame
+        .newBuilder()
+        .setHelloInit(
+          validHelloInitBuilder()
+            .setRole(BlePeerRole.BLE_PEER_ROLE_SERVER)
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeAuthFrame(badInit)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeAuthFrame(badInit.toByteArray())
+    }
+
+    val badChallenge =
+      BleAuthFrame
+        .newBuilder()
+        .setHelloChallenge(
+          validHelloChallengeBuilder()
+            .setRole(BlePeerRole.BLE_PEER_ROLE_CLIENT)
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeAuthFrame(badChallenge)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeAuthFrame(badChallenge.toByteArray())
+    }
+  }
+
+  @Test
+  fun authFrame_rejectsHelloInitProtocolVersionOtherThan1() {
+    listOf(0, 2).forEach { badVersion ->
+      val badInit =
+        BleAuthFrame
+          .newBuilder()
+          .setHelloInit(
+            validHelloInitBuilder()
+              .setProtocolVersion(badVersion)
+              .build(),
+          ).build()
+      assertThrows(IllegalArgumentException::class.java) {
+        BleProtocolCodec.encodeAuthFrame(badInit)
+      }
+      assertThrows(IllegalArgumentException::class.java) {
+        BleProtocolCodec.decodeAuthFrame(badInit.toByteArray())
+      }
+    }
+  }
+
+  @Test
+  fun authFrame_rejectsInvalidNonceLengthInHelloInitAndHelloChallenge() {
+    val badInit =
+      BleAuthFrame
+        .newBuilder()
+        .setHelloInit(
+          validHelloInitBuilder()
+            .setClientNonce(ByteString.copyFrom(ByteArray(BleProtocolConstants.HANDSHAKE_NONCE_BYTES - 1) { 0x11 }))
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeAuthFrame(badInit)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeAuthFrame(badInit.toByteArray())
+    }
+
+    val badChallenge =
+      BleAuthFrame
+        .newBuilder()
+        .setHelloChallenge(
+          validHelloChallengeBuilder()
+            .setServerNonce(ByteString.copyFrom(ByteArray(BleProtocolConstants.HANDSHAKE_NONCE_BYTES + 1) { 0x22 }))
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeAuthFrame(badChallenge)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeAuthFrame(badChallenge.toByteArray())
+    }
+  }
+
+  @Test
+  fun authFrame_rejectsInvalidSessionContextLength() {
+    val badInit =
+      BleAuthFrame
+        .newBuilder()
+        .setHelloInit(
+          validHelloInitBuilder()
+            .setSessionContext(ByteString.copyFrom(ByteArray(BleProtocolConstants.SESSION_CONTEXT_BYTES - 1) { 0x33 }))
+            .build(),
+        ).build()
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.encodeAuthFrame(badInit)
+    }
+    assertThrows(IllegalArgumentException::class.java) {
+      BleProtocolCodec.decodeAuthFrame(badInit.toByteArray())
+    }
+  }
+
+  @Test
+  fun authFrame_rejectsInvalidTranscriptHashLengthAcrossConfirmationFrames() {
+    val badHash = ByteArray(BleProtocolConstants.SHA256_HASH_BYTES - 1) { 0x44 }
+    val invalidFrames =
+      listOf(
+        confirmAuthFrame("MR_OK_V1", badHash) { b, p -> b.setHelloConfirm(BleAuthFrame.HelloConfirm.newBuilder().setConfirmMagic(p.first).setTranscriptHash(p.second)) },
+        confirmAuthFrame("MR_ACK_V1", badHash) { b, p -> b.setHelloConfirmAck(BleAuthFrame.HelloConfirmAck.newBuilder().setConfirmMagic(p.first).setTranscriptHash(p.second)) },
+        confirmAuthFrame("MR_COMPLETE_V1", badHash) { b, p -> b.setHelloConfirmComplete(BleAuthFrame.HelloConfirmComplete.newBuilder().setConfirmMagic(p.first).setTranscriptHash(p.second)) },
+        confirmAuthFrame("MR_FINAL_ACK_V1", badHash) { b, p -> b.setHelloConfirmFinalAck(BleAuthFrame.HelloConfirmFinalAck.newBuilder().setConfirmMagic(p.first).setTranscriptHash(p.second)) },
+        confirmAuthFrame("MR_SESSION_READY_V1", badHash) { b, p -> b.setHelloSessionReady(BleAuthFrame.HelloSessionReady.newBuilder().setConfirmMagic(p.first).setTranscriptHash(p.second)) },
+      )
+
+    invalidFrames.forEach { badFrame ->
+      assertThrows(IllegalArgumentException::class.java) {
+        BleProtocolCodec.encodeAuthFrame(badFrame)
+      }
+      assertThrows(IllegalArgumentException::class.java) {
+        BleProtocolCodec.decodeAuthFrame(badFrame.toByteArray())
+      }
+    }
+  }
+
+  private fun validHelloInitBuilder(): BleAuthFrame.HelloInit.Builder {
+    val client = SoftwareEcdsaMessageSigner()
+    return BleAuthFrame.HelloInit
+      .newBuilder()
+      .setProtocolVersion(BleProtocolConstants.PROTOCOL_VERSION_1)
+      .setRole(BlePeerRole.BLE_PEER_ROLE_CLIENT)
+      .setClientDeviceId(client.deviceId)
+      .setClientIdentityPublicKey(ByteString.copyFrom(client.publicKeyBytes))
+      .setClientEphemeralPublicKey(ByteString.copyFrom(client.publicKeyBytes))
+      .setClientNonce(ByteString.copyFrom(ByteArray(BleProtocolConstants.HANDSHAKE_NONCE_BYTES) { 0x01 }))
+      .setClientCapabilitiesMask(0x03)
+      .setSessionContext(ByteString.copyFrom(ByteArray(BleProtocolConstants.SESSION_CONTEXT_BYTES) { 0x02 }))
+  }
+
+  private fun validHelloChallengeBuilder(): BleAuthFrame.HelloChallenge.Builder {
+    val server = SoftwareEcdsaMessageSigner()
+    val sig = server.sign(ByteArray(BleProtocolConstants.SHA256_HASH_BYTES) { 0x05 })
+    return BleAuthFrame.HelloChallenge
+      .newBuilder()
+      .setRole(BlePeerRole.BLE_PEER_ROLE_SERVER)
+      .setServerDeviceId(server.deviceId)
+      .setServerIdentityPublicKey(ByteString.copyFrom(server.publicKeyBytes))
+      .setServerEphemeralPublicKey(ByteString.copyFrom(server.publicKeyBytes))
+      .setServerNonce(ByteString.copyFrom(ByteArray(BleProtocolConstants.HANDSHAKE_NONCE_BYTES) { 0x03 }))
+      .setServerCapabilitiesMask(0x01)
+      .setServerTranscriptSignature(ByteString.copyFrom(sig))
+  }
+
+  private fun createValidEnvelope() =
+    run {
+      val signer = SoftwareEcdsaMessageSigner()
+      val request = sampleEmergencyRequest(uuidGen.nextId())
+      securityProcessor.createSignedEnvelope(
+        messageId = uuidGen.nextId(),
+        correlationRequestId = request.id,
+        senderRole = UserRole.CITIZEN,
+        messageType = MessageType.SOS_ALERT,
+        priority = MessagePriority.CRITICAL,
+        originCreatedAtEpochMs = 1_735_200_000_000L,
+        initialTtlSeconds = 3_600L,
+        maxHops = 6,
+        sequenceNumber = 1L,
+        payloadBytes = CanonicalMessageCodec.encodeEmergencyPayload(request),
+        signer = signer,
+      )
+    }
+
+  private fun buildChunkHeaderBytes(
+    streamId: Int,
+    chunkIndex: Int,
+    totalChunks: Int,
+  ): ByteArray =
+    ByteBuffer
+      .allocate(BleProtocolConstants.CHUNK_HEADER_BYTES)
+      .order(ByteOrder.BIG_ENDIAN)
+      .putShort((streamId and 0xFFFF).toShort())
+      .putShort((chunkIndex and 0xFFFF).toShort())
+      .putShort((totalChunks and 0xFFFF).toShort())
+      .array()
+
+  private fun newBinaryUuid(): ByteString =
+    ByteString.copyFrom(UuidV7Generator.toBytes(uuidGen.nextId()))
+
+  private fun buildRawOuterFrame(
+    frameTypeCode: Byte,
+    version: Int,
+    payloadBytes: ByteArray,
+  ): ByteArray {
+    val totalLength = BleProtocolConstants.OUTER_FRAME_OVERHEAD_BYTES + payloadBytes.size
+    val out = ByteArray(totalLength)
+    val buffer = ByteBuffer.wrap(out).order(ByteOrder.BIG_ENDIAN)
+    buffer.put(BleProtocolConstants.OUTER_FRAME_MAGIC_0)
+    buffer.put(BleProtocolConstants.OUTER_FRAME_MAGIC_1)
+    buffer.put(frameTypeCode)
+    buffer.put((version and 0xFF).toByte())
+    buffer.putInt(payloadBytes.size)
+    buffer.put(payloadBytes)
+    val crc =
+      CRC32().run {
+        update(out, 0, BleProtocolConstants.OUTER_FRAME_HEADER_BYTES + payloadBytes.size)
+        value
+      }
+    buffer.putInt(crc.toInt())
+    return out
   }
 
   private fun confirmAuthFrame(
