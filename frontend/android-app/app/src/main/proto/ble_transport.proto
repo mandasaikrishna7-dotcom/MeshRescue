@@ -1,0 +1,148 @@
+syntax = "proto3";
+
+package meshrescue.ble.v1;
+
+option java_package = "com.meshrescue.app.communication.bluetooth.proto";
+option java_outer_classname = "BleTransportProto";
+option java_multiple_files = true;
+
+// Field stability rule:
+// Once assigned, field numbers in this file must remain permanently stable and
+// must never be reused. Retired field numbers/names must be recorded in `reserved`.
+
+enum BlePeerRole {
+  BLE_PEER_ROLE_UNSPECIFIED = 0;
+  BLE_PEER_ROLE_CLIENT = 1;
+  BLE_PEER_ROLE_SERVER = 2;
+  reserved 99;
+}
+
+enum BleTransferAckStatus {
+  BLE_TRANSFER_ACK_STATUS_UNSPECIFIED = 0;
+  BLE_TRANSFER_ACK_STATUS_ACCEPTED = 1;
+  BLE_TRANSFER_ACK_STATUS_DUPLICATE_ALREADY_SEEN = 2;
+  BLE_TRANSFER_ACK_STATUS_REJECTED_INVALID = 3;
+  BLE_TRANSFER_ACK_STATUS_REJECTED_EXPIRED = 4;
+  reserved 99;
+}
+
+message BleAuthFrame {
+  message HelloInit {
+    uint32 protocol_version = 1;
+    BlePeerRole role = 2;
+    string client_device_id = 3;
+    bytes client_identity_public_key = 4;
+    bytes client_ephemeral_public_key = 5;
+    bytes client_nonce = 6;
+    uint32 client_capabilities_mask = 7;
+    bytes session_context = 8;
+    reserved 99;
+  }
+
+  message HelloChallenge {
+    BlePeerRole role = 1;
+    string server_device_id = 2;
+    bytes server_identity_public_key = 3;
+    bytes server_ephemeral_public_key = 4;
+    bytes server_nonce = 5;
+    uint32 server_capabilities_mask = 6;
+    bytes server_transcript_signature = 7;
+    reserved 99;
+  }
+
+  message HelloProve {
+    bytes client_transcript_signature = 1;
+    reserved 99;
+  }
+
+  message HelloConfirm {
+    bytes confirm_magic = 1;
+    bytes transcript_hash = 2;
+    reserved 99;
+  }
+
+  message HelloConfirmAck {
+    bytes confirm_magic = 1;
+    bytes transcript_hash = 2;
+    reserved 99;
+  }
+
+  message HelloConfirmComplete {
+    bytes confirm_magic = 1;
+    bytes transcript_hash = 2;
+    reserved 99;
+  }
+
+  message HelloConfirmFinalAck {
+    bytes confirm_magic = 1;
+    bytes transcript_hash = 2;
+    reserved 99;
+  }
+
+  message HelloSessionReady {
+    bytes confirm_magic = 1;
+    bytes transcript_hash = 2;
+    reserved 99;
+  }
+
+  oneof variant {
+    HelloInit hello_init = 1;
+    HelloChallenge hello_challenge = 2;
+    HelloProve hello_prove = 3;
+    HelloConfirm hello_confirm = 4;
+    HelloConfirmAck hello_confirm_ack = 5;
+    HelloConfirmComplete hello_confirm_complete = 6;
+    HelloConfirmFinalAck hello_confirm_final_ack = 7;
+    HelloSessionReady hello_session_ready = 8;
+  }
+
+  reserved 99;
+}
+
+message BleInventoryFrame {
+  message InventorySummary {
+    uint32 inventory_digest32 = 1;
+    // Exact 16-byte binary UUIDs for CRITICAL SOS and DELIVERY_ACK records.
+    repeated bytes critical_message_ids = 2;
+    // Additional queued 16-byte binary UUIDs; combined total with critical_message_ids <= 64 per frame.
+    repeated bytes candidate_message_ids = 3;
+    uint32 page_index = 4;
+    bool has_more_pages = 5;
+    reserved 99;
+  }
+
+  message WantIds {
+    // Strictly bounded to <= 64 16-byte binary UUIDs per frame and <= 4 rounds per session.
+    repeated bytes wanted_message_ids = 1;
+    uint32 round_index = 2;
+    reserved 99;
+  }
+
+  oneof variant {
+    InventorySummary summary = 1;
+    WantIds want_ids = 2;
+  }
+
+  reserved 99;
+}
+
+message BleWireEnvelope {
+  // Exact untouched Milestone 3B OriginSignedPacket canonical bytes.
+  bytes origin_packet_raw_bytes = 1;
+  // Mutable per-hop forwarding metadata and relayer ECDSA signature.
+  int32 hop_count = 2;
+  int64 remaining_ttl_seconds = 3;
+  string relayer_device_id = 4;
+  bytes relayer_public_key = 5;
+  bytes previous_hop_header_hash = 6;
+  bytes hop_signature = 7;
+  reserved 99;
+}
+
+message BleTransferAckFrame {
+  // 16-byte binary UUID of the transferred MeshEnvelope.
+  bytes message_id = 1;
+  // BLE link-level transfer result only; never conveys end-to-end delivery confirmation.
+  BleTransferAckStatus status = 2;
+  reserved 99;
+}
