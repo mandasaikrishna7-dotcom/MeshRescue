@@ -17,6 +17,23 @@ enum class BleFrameType(val code: Byte) {
 }
 
 /**
+ * Locked post-handshake GATT characteristic role bytes for authenticated `MR_BLE_AAD_V1` context.
+ */
+enum class BleCharacteristicRole(val roleByte: Byte) {
+  PEER_AUTH(0x01),
+  INVENTORY(0x02),
+  DATA_TX(0x03),
+  DATA_RX(0x04),
+  TRANSFER_ACK(0x05),
+  ;
+
+  companion object {
+    fun fromRoleByteOrNull(roleByte: Byte): BleCharacteristicRole? =
+      entries.firstOrNull { it.roleByte == roleByte }
+  }
+}
+
+/**
  * Centralized MeshRescue BLE protocol constants aligned with
  * `docs/architecture/ble-communication.md` and `CanonicalMessageCodec`.
  */
@@ -113,4 +130,30 @@ object BleProtocolConstants {
   const val MAX_CONCURRENT_OUTGOING_GATT = 1
   const val MAX_CONCURRENT_OUTGOING_GATT_CRITICAL = 2
   const val MAX_CONCURRENT_INCOMING_GATT = 2
+
+  // Stage 2B ATT stream, HKDF, AES-256-GCM, and canonical transcript domain constants.
+  const val MAX_STREAM_ID = 0xFFFF
+  const val AES_KEY_BYTES = 32
+  const val AES_GCM_TAG_BITS = AES_GCM_TAG_BYTES * 8 // 128
+  const val SESSION_KEY_ID_BYTES = 8
+  const val DIRECTION_PREFIX_BYTES = 4
+  const val AUTH_TRANSCRIPT_TAG = "MR_AUTH_TRANSCRIPT_V1"
+  const val AUTH_SERVER_SIG_TAG = "MR_AUTH_SERVER_V1"
+  const val AUTH_CLIENT_SIG_TAG = "MR_AUTH_CLIENT_V1"
+  const val HKDF_C2S_KEY_INFO = "MR_BLE_C2S_KEY_V1"
+  const val HKDF_S2C_KEY_INFO = "MR_BLE_S2C_KEY_V1"
+  const val HKDF_SESSION_ID_INFO = "MR_BLE_SESSION_ID_V1"
+  const val CONFIRM_MAGIC_OK = "MR_OK_V1"
+  const val CONFIRM_MAGIC_ACK = "MR_ACK_V1"
+  const val CONFIRM_MAGIC_COMPLETE = "MR_COMPLETE_V1"
+  const val CONFIRM_MAGIC_FINAL_ACK = "MR_FINAL_ACK_V1"
+  const val CONFIRM_MAGIC_SESSION_READY = "MR_SESSION_READY_V1"
+  const val HANDSHAKE_AAD_CONFIRM = "MR_HANDSHAKE_CONFIRM_V1"
+  const val HANDSHAKE_AAD_CONFIRM_ACK = "MR_HANDSHAKE_CONFIRM_ACK_V1"
+  const val HANDSHAKE_AAD_CONFIRM_COMPLETE = "MR_HANDSHAKE_CONFIRM_COMPLETE_V1"
+  const val HANDSHAKE_AAD_CONFIRM_FINAL_ACK = "MR_HANDSHAKE_CONFIRM_FINAL_ACK_V1"
+  const val HANDSHAKE_AAD_SESSION_READY = "MR_HANDSHAKE_SESSION_READY_V1"
+  const val POST_HANDSHAKE_AAD_TAG = "MR_BLE_AAD_V1"
+  const val DIRECTION_PREFIX_C2S = "C2S1"
+  const val DIRECTION_PREFIX_S2C = "S2C1"
 }
