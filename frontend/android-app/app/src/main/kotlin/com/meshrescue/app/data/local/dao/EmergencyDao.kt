@@ -24,4 +24,13 @@ interface EmergencyDao {
 
   @Query("SELECT * FROM emergency_requests ORDER BY created_at_epoch_ms DESC")
   fun observeAll(): Flow<List<EmergencyEntity>>
+
+  @Query(
+    "UPDATE emergency_requests SET mesh_delivery_state = :meshDeliveryState, updated_at_epoch_ms = :updatedAtEpochMs WHERE id = :id",
+  )
+  suspend fun updateMeshDeliveryState(
+    id: String,
+    meshDeliveryState: String,
+    updatedAtEpochMs: Long,
+  ): Int
 }

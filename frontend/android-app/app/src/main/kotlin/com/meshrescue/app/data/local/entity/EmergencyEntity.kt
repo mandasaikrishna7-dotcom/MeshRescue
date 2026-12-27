@@ -25,4 +25,14 @@ data class EmergencyEntity(
   val createdAtEpochMs: Long,
   @ColumnInfo(name = "updated_at_epoch_ms")
   val updatedAtEpochMs: Long,
+  @ColumnInfo(name = "origin_device_id", defaultValue = "")
+  val originDeviceId: String = "",
+  @ColumnInfo(name = "inbound_trust_state", defaultValue = "LOCAL_ORIGIN")
+  val inboundTrustState: String = "LOCAL_ORIGIN",
+  @ColumnInfo(name = "mesh_delivery_state", defaultValue = "NOT_QUEUED")
+  val meshDeliveryState: String = "NOT_QUEUED",
+  @ColumnInfo(name = "hop_count", defaultValue = "0")
+  val hopCount: Int = 0,
+  @ColumnInfo(name = "sync_sequence", defaultValue = "0")
+  val syncSequence: Long = 0L,
 )

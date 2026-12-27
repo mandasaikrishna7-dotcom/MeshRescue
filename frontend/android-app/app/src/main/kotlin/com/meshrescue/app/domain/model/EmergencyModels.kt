@@ -40,6 +40,21 @@ enum class EmergencyStatus(val label: String) {
   CANCELLED("Cancelled"),
 }
 
+enum class InboundTrustState(val label: String) {
+  LOCAL_ORIGIN("Local Device"),
+  MESH_RECEIVED_UNVERIFIED("Mesh Peer (Unverified)"),
+  MESH_RECEIVED_VERIFIED_RESPONDER("Verified Responder"),
+}
+
+enum class MeshDeliveryState(val label: String) {
+  NOT_QUEUED("Not Queued"),
+  QUEUED_FOR_RELAY("Queued for Mesh Relay"),
+  RELAYED_TO_PEER("Relayed to Peer"),
+  CONFIRMED_BY_RESPONDER("Confirmed by Responder"),
+  SYNCED_TO_GATEWAY("Synced to Gateway"),
+  EXPIRED_UNDELIVERED("Expired"),
+}
+
 data class EmergencyRequest(
   val id: String,
   val category: EmergencyCategory,
@@ -50,4 +65,9 @@ data class EmergencyRequest(
   val status: EmergencyStatus,
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
+  val originDeviceId: String = "",
+  val inboundTrustState: InboundTrustState = InboundTrustState.LOCAL_ORIGIN,
+  val meshDeliveryState: MeshDeliveryState = MeshDeliveryState.NOT_QUEUED,
+  val hopCount: Int = 0,
+  val syncSequence: Long = 0L,
 )

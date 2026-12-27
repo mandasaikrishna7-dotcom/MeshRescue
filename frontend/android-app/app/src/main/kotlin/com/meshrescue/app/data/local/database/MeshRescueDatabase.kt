@@ -4,19 +4,141 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.meshrescue.app.data.local.dao.DeliveryAckDao
 import com.meshrescue.app.data.local.dao.EmergencyDao
+import com.meshrescue.app.data.local.dao.MeshOutboxDao
+import com.meshrescue.app.data.local.dao.PeerRelayDao
+import com.meshrescue.app.data.local.dao.SeenMessageDao
+import com.meshrescue.app.data.local.entity.DeliveryAckEntity
 import com.meshrescue.app.data.local.entity.EmergencyEntity
+import com.meshrescue.app.data.local.entity.MeshOutboxEntity
+import com.meshrescue.app.data.local.entity.PeerRelayEntity
+import com.meshrescue.app.data.local.entity.SeenMessageEntity
 
 @Database(
-  entities = [EmergencyEntity::class],
-  version = 1,
+  entities = [
+    EmergencyEntity::class,
+    MeshOutboxEntity::class,
+    SeenMessageEntity::class,
+    DeliveryAckEntity::class,
+    PeerRelayEntity::class,
+  ],
+  version = 2,
   exportSchema = true,
 )
 abstract class MeshRescueDatabase : RoomDatabase() {
   abstract fun emergencyDao(): EmergencyDao
 
+  abstract fun meshOutboxDao(): MeshOutboxDao
+
+  abstract fun seenMessageDao(): SeenMessageDao
+
+  abstract fun deliveryAckDao(): DeliveryAckDao
+
+  abstract fun peerRelayDao(): PeerRelayDao
+
   companion object {
     const val DATABASE_NAME = "meshrescue.db"
+
+    val MIGRATION_1_2 =
+      object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE emergency_requests ADD COLUMN origin_device_id TEXT NOT NULL DEFAULT ''",
+          )
+          db.execSQL(
+            "ALTER TABLE emergency_requests ADD COLUMN inbound_trust_state TEXT NOT NULL DEFAULT 'LOCAL_ORIGIN'",
+          )
+          db.execSQL(
+            "ALTER TABLE emergency_requests ADD COLUMN mesh_delivery_state TEXT NOT NULL DEFAULT 'NOT_QUEUED'",
+          )
+          db.execSQL(
+            "ALTER TABLE emergency_requests ADD COLUMN hop_count INTEGER NOT NULL DEFAULT 0",
+          )
+          db.execSQL(
+            "ALTER TABLE emergency_requests ADD COLUMN sync_sequence INTEGER NOT NULL DEFAULT 0",
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `mesh_outbox` (
+              `message_id` TEXT NOT NULL,
+              `correlation_request_id` TEXT NOT NULL,
+              `priority` INTEGER NOT NULL,
+              `message_type` TEXT NOT NULL,
+              `origin_packet_raw_bytes` BLOB NOT NULL,
+              `hop_count` INTEGER NOT NULL,
+              `max_hops` INTEGER NOT NULL,
+              `initial_ttl_seconds` INTEGER NOT NULL,
+              `remaining_ttl_seconds` INTEGER NOT NULL,
+              `previous_hop_header_hash` BLOB NOT NULL,
+              `relayer_device_id` TEXT NOT NULL,
+              `relayer_public_key` BLOB NOT NULL,
+              `hop_signature` BLOB NOT NULL,
+              `created_at_epoch_ms` INTEGER NOT NULL,
+              `received_elapsed_ms` INTEGER NOT NULL,
+              `last_checkpoint_elapsed_ms` INTEGER NOT NULL,
+              `last_checkpoint_wall_ms` INTEGER NOT NULL,
+              `retry_count` INTEGER NOT NULL,
+              `next_attempt_at_epoch_ms` INTEGER NOT NULL,
+              `state` TEXT NOT NULL,
+              PRIMARY KEY(`message_id`)
+            )
+            """.trimIndent(),
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_mesh_outbox_state_priority_created` ON `mesh_outbox` (`state`, `priority`, `created_at_epoch_ms`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_mesh_outbox_correlation_request_id` ON `mesh_outbox` (`correlation_request_id`)",
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `seen_messages` (
+              `message_id` TEXT NOT NULL,
+              `first_seen_at_epoch_ms` INTEGER NOT NULL,
+              `remaining_ttl_at_seen_seconds` INTEGER NOT NULL,
+              `last_checkpoint_wall_ms` INTEGER NOT NULL,
+              PRIMARY KEY(`message_id`)
+            )
+            """.trimIndent(),
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `delivery_acks` (
+              `ack_id` TEXT NOT NULL,
+              `target_message_id` TEXT NOT NULL,
+              `correlation_request_id` TEXT NOT NULL,
+              `ack_type` TEXT NOT NULL,
+              `ack_by_device_id` TEXT NOT NULL,
+              `created_at_epoch_ms` INTEGER NOT NULL,
+              PRIMARY KEY(`ack_id`)
+            )
+            """.trimIndent(),
+          )
+          db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_delivery_acks_unique_tuple` ON `delivery_acks` (`target_message_id`, `ack_type`, `ack_by_device_id`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_delivery_acks_correlation_request_id` ON `delivery_acks` (`correlation_request_id`)",
+          )
+
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `peer_relays` (
+              `message_id` TEXT NOT NULL,
+              `peer_device_id` TEXT NOT NULL,
+              `relayed_at_epoch_ms` INTEGER NOT NULL,
+              PRIMARY KEY(`message_id`, `peer_device_id`)
+            )
+            """.trimIndent(),
+          )
+        }
+      }
 
     @Volatile
     private var instance: MeshRescueDatabase? = null
@@ -30,7 +152,8 @@ abstract class MeshRescueDatabase : RoomDatabase() {
                 context.applicationContext,
                 MeshRescueDatabase::class.java,
                 DATABASE_NAME,
-              ).build()
+              ).addMigrations(MIGRATION_1_2)
+              .build()
               .also { created -> instance = created }
         }
   }

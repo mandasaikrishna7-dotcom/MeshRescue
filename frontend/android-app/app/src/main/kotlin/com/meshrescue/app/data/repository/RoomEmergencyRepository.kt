@@ -1,9 +1,26 @@
 package com.meshrescue.app.data.repository
 
+import android.os.SystemClock
+import com.meshrescue.app.communication.messaging.CanonicalMessageCodec
+import com.meshrescue.app.communication.messaging.EnvelopeSecurityProcessor
+import com.meshrescue.app.communication.messaging.MeshRouter
+import com.meshrescue.app.communication.messaging.MessagePriority
+import com.meshrescue.app.communication.messaging.MessageSigner
+import com.meshrescue.app.communication.messaging.MessageType
+import com.meshrescue.app.communication.messaging.OutboxState
+import com.meshrescue.app.communication.messaging.SeenMessageRecord
+import com.meshrescue.app.core.common.UuidV7Generator
 import com.meshrescue.app.data.local.dao.EmergencyDao
+import com.meshrescue.app.data.local.dao.MeshOutboxDao
+import com.meshrescue.app.data.local.dao.SeenMessageDao
+import com.meshrescue.app.data.local.database.DatabaseTransactionRunner
 import com.meshrescue.app.data.local.entity.toDomain
 import com.meshrescue.app.data.local.entity.toEntity
 import com.meshrescue.app.domain.model.EmergencyRequest
+import com.meshrescue.app.domain.model.EmergencySeverity
+import com.meshrescue.app.domain.model.InboundTrustState
+import com.meshrescue.app.domain.model.MeshDeliveryState
+import com.meshrescue.app.domain.model.UserRole
 import com.meshrescue.app.domain.repository.EmergencyRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -15,6 +32,14 @@ import kotlinx.coroutines.withContext
 
 class RoomEmergencyRepository(
   private val emergencyDao: EmergencyDao,
+  private val meshOutboxDao: MeshOutboxDao,
+  private val seenMessageDao: SeenMessageDao,
+  private val transactionRunner: DatabaseTransactionRunner,
+  private val messageSigner: MessageSigner,
+  private val securityProcessor: EnvelopeSecurityProcessor = EnvelopeSecurityProcessor(),
+  private val uuidGenerator: UuidV7Generator = UuidV7Generator(),
+  private val elapsedRealtimeProvider: () -> Long = SystemClock::elapsedRealtime,
+  private val roleProvider: () -> UserRole = { UserRole.CITIZEN },
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : EmergencyRepository {
 
@@ -31,7 +56,65 @@ class RoomEmergencyRepository(
 
   override suspend fun saveRequest(request: EmergencyRequest): Result<Unit> =
     runDatabaseWrite {
-      emergencyDao.insert(request.toEntity())
+      val nowElapsed = elapsedRealtimeProvider()
+      val messageId = uuidGenerator.nextId()
+      val priority = priorityForSeverity(request.severity)
+      val messageType =
+        if (request.severity == EmergencySeverity.CRITICAL) {
+          MessageType.SOS_ALERT
+        } else {
+          MessageType.EMERGENCY_REQUEST
+        }
+      val initialTtlSeconds = ttlForPriority(priority)
+      val maxHops = maxHopsForPriority(priority)
+      val sequence = maxOf(1L, request.syncSequence + 1L)
+
+      val persistedRequest =
+        request.copy(
+          originDeviceId = messageSigner.deviceId,
+          inboundTrustState = InboundTrustState.LOCAL_ORIGIN,
+          meshDeliveryState = MeshDeliveryState.QUEUED_FOR_RELAY,
+          hopCount = 0,
+          syncSequence = sequence,
+        )
+
+      val payloadBytes = CanonicalMessageCodec.encodeEmergencyPayload(persistedRequest)
+      val envelope =
+        securityProcessor.createSignedEnvelope(
+          messageId = messageId,
+          correlationRequestId = persistedRequest.id,
+          senderRole = roleProvider(),
+          authorityCert = null,
+          messageType = messageType,
+          priority = priority,
+          originCreatedAtEpochMs = persistedRequest.createdAtEpochMs,
+          initialTtlSeconds = initialTtlSeconds,
+          maxHops = maxHops,
+          sequenceNumber = sequence,
+          payloadBytes = payloadBytes,
+          signer = messageSigner,
+        )
+      val outboxRecord =
+        MeshRouter.envelopeToOutboxRecord(
+          envelope = envelope,
+          nowWall = persistedRequest.createdAtEpochMs,
+          nowElapsed = nowElapsed,
+          state = OutboxState.PENDING,
+        )
+      val outboxEntity = outboxRecord.toEntity()
+      val seenEntity =
+        SeenMessageRecord(
+          messageId = messageId,
+          firstSeenAtEpochMs = persistedRequest.createdAtEpochMs,
+          remainingTtlAtSeenSeconds = initialTtlSeconds,
+          lastCheckpointWallMs = persistedRequest.createdAtEpochMs,
+        ).toEntity()
+
+      transactionRunner.runInTransaction {
+        emergencyDao.insert(persistedRequest.toEntity())
+        meshOutboxDao.insert(outboxEntity)
+        seenMessageDao.insertIfAbsent(seenEntity)
+      }
     }
 
   override suspend fun updateRequest(request: EmergencyRequest): Result<Unit> =
@@ -48,6 +131,29 @@ class RoomEmergencyRepository(
       if (deletedRows == 0) {
         throw NoSuchElementException("Emergency request not found: $id")
       }
+    }
+
+  private fun priorityForSeverity(severity: EmergencySeverity): MessagePriority =
+    when (severity) {
+      EmergencySeverity.CRITICAL -> MessagePriority.CRITICAL
+      EmergencySeverity.HIGH -> MessagePriority.HIGH
+      EmergencySeverity.MODERATE -> MessagePriority.NORMAL
+    }
+
+  private fun ttlForPriority(priority: MessagePriority): Long =
+    when (priority) {
+      MessagePriority.CRITICAL -> 86_400L // 24 hours
+      MessagePriority.HIGH -> 43_200L // 12 hours
+      MessagePriority.NORMAL -> 21_600L // 6 hours
+      MessagePriority.LOW -> 7_200L // 2 hours
+    }
+
+  private fun maxHopsForPriority(priority: MessagePriority): Int =
+    when (priority) {
+      MessagePriority.CRITICAL -> 6
+      MessagePriority.HIGH -> 5
+      MessagePriority.NORMAL -> 4
+      MessagePriority.LOW -> 3
     }
 
   private suspend inline fun runDatabaseWrite(crossinline block: suspend () -> Unit): Result<Unit> =

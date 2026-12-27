@@ -4,6 +4,8 @@ import com.meshrescue.app.domain.model.EmergencyCategory
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
 import com.meshrescue.app.domain.model.EmergencyStatus
+import com.meshrescue.app.domain.model.InboundTrustState
+import com.meshrescue.app.domain.model.MeshDeliveryState
 
 fun EmergencyEntity.toDomain(): EmergencyRequest =
   EmergencyRequest(
@@ -16,6 +18,11 @@ fun EmergencyEntity.toDomain(): EmergencyRequest =
     status = parseEnumOrDefault(status, EmergencyStatus.SAVED_LOCALLY),
     createdAtEpochMs = createdAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
+    originDeviceId = originDeviceId,
+    inboundTrustState = parseEnumOrDefault(inboundTrustState, InboundTrustState.LOCAL_ORIGIN),
+    meshDeliveryState = parseEnumOrDefault(meshDeliveryState, MeshDeliveryState.NOT_QUEUED),
+    hopCount = hopCount.coerceAtLeast(0),
+    syncSequence = syncSequence.coerceAtLeast(0L),
   )
 
 fun EmergencyRequest.toEntity(): EmergencyEntity =
@@ -29,6 +36,11 @@ fun EmergencyRequest.toEntity(): EmergencyEntity =
     status = status.name,
     createdAtEpochMs = createdAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
+    originDeviceId = originDeviceId,
+    inboundTrustState = inboundTrustState.name,
+    meshDeliveryState = meshDeliveryState.name,
+    hopCount = hopCount.coerceAtLeast(0),
+    syncSequence = syncSequence.coerceAtLeast(0L),
   )
 
 private inline fun <reified T : Enum<T>> parseEnumOrDefault(
