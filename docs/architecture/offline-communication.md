@@ -258,10 +258,10 @@ MeshRescue uses a **single `Service Data - 128-bit UUID` (`0x21`) AD structure**
 | `3` | **1 byte** | Service Data AD Length (`0x1B` = 27 bytes following) |
 | `4` | **1 byte** | AD Type (`0x21` = Service Data - 128-bit UUID) |
 | `5..20` | **16 bytes** | MeshRescue 128-bit Service UUID (`6868e600-b21b-48dc-9c40-d771ed0f2266`, reserved Type-4 UUID) |
-| `21` | **1 byte** | `Header`: upper 4 bits `protocolVersion` (`1`), lower 4 bits `flags` (`bit0: hasCritical`, `bit1: hasPendingRelay`, `bit2: isResponder`, `bit3: hasInternetGateway`) |
-| `22..25` | **4 bytes** | `ephemeralNodeTag` (rotates every ~15 minutes; prevents passive MAC/tag tracking) |
-| `26..29` | **4 bytes** | `inventoryDigest32` (32-bit FNV/CRC summary of current outbox IDs to skip empty connects) |
-| `30` | **1 byte** | `capabilityAndBatteryByte` (upper 4 bits: Wi-Fi Direct ready + power tier; lower 4 bits: queue count bucket `0..15`) |
+| `21` | **1 byte** | `versionAndFlags`: bits `7..4` `protocolVersion` (`1`), bits `3..0` flags (`bit 0 = hasCritical`, `bit 1 = hasPendingRelay`, `bit 2 = isVerifiedResponder`, `bit 3 = hasInternetGateway`) |
+| `22..25` | **4 bytes** | `ephemeralNodeTag` (big-endian random 32-bit tag rotating every **15 minutes**; prevents passive MAC/tag tracking) |
+| `26..29` | **4 bytes** | `inventoryDigest32` (big-endian 32-bit FNV/CRC summary hint of current outbox IDs to skip empty connects) |
+| `30` | **1 byte** | `capabilityAndQueue` (**Locked Layout**): bit `7` (`0x80`) reserved and **must be zero** (rejected if non-zero); bits `6..5` (`0x60`) `powerTier` (`0..3`: `0 = PASSIVE_STANDBY`, `1 = BATTERY_SAVER`, `2 = ACTIVE_RELAY`, `3 = SOS_BURST`); bit `4` (`0x10`) `wifiDirectReady`; bits `3..0` (`0x0F`) `queueCountBucket` (`0..15`) |
 | **Total** | **31 bytes** | **Exact 31-byte legacy BLE advertisement (`3 + 1 + 1 + 16 + 10 = 31 bytes`)** |
 
 > **Scanning Compatibility**: Scanners filter using `ScanFilter.Builder().setServiceData(MESH_SERVICE_UUID, byteArrayOf(), byteArrayOf())` (or version-masked prefix), which matches AD Type `0x21` directly in the primary advertisement without requiring scan-response packets.

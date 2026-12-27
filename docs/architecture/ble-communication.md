@@ -120,11 +120,13 @@ Per [offline-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescu
 | `3` | `1 B` | AD Length (`0x1B` = 27) | Length of type + UUID + 10B service data |
 | `4` | `1 B` | AD Type (`0x21`) | Service Data - 128-bit UUID |
 | `5..20` | `16 B` | `MESHRESCUE_SERVICE_UUID` | Reserved Type-4 UUID `6868e600-b21b-48dc-9c40-d771ed0f2266` (unauthenticated discovery identifier in `0x21` Service Data) |
-| `21` | `1 B` | `versionAndFlags` | **Unauthenticated hint**: bits `7..4` version (`1`), bits `3..0` flags (`hasCritical`, `hasPendingRelay`, `isVerifiedResponder`, `hasInternetGateway`) |
-| `22..25` | `4 B` | `ephemeralNodeTag` | Random 32-bit session tag rotating every **15 minutes** (and on adapter restart) |
-| `26..29` | `4 B` | `inventoryDigest32` | **Unauthenticated optimization hint only** (32-bit summary of active IDs) |
-| `30` | `1 B` | `capabilityAndQueue` | **Unauthenticated hint**: Wi-Fi Direct / power tier + queue count bucket (`0..15`) |
+| `21` | `1 B` | `versionAndFlags` | **Unauthenticated hint**: bits `7..4` `protocolVersion` (`1`), bits `3..0` flags (`bit 0 = hasCritical`, `bit 1 = hasPendingRelay`, `bit 2 = isVerifiedResponder`, `bit 3 = hasInternetGateway`) |
+| `22..25` | `4 B` | `ephemeralNodeTag` | Random 32-bit session tag (`uint32` big-endian) rotating every **15 minutes** (and on adapter restart) |
+| `26..29` | `4 B` | `inventoryDigest32` | **Unauthenticated optimization hint only** (`int32` big-endian 32-bit summary of active IDs) |
+| `30` | `1 B` | `capabilityAndQueue` | **Unauthenticated hint** (**Locked Layout**): bit `7` (`0x80`) reserved and **must be zero** (decoders reject non-zero); bits `6..5` (`0x60`) `powerTier` (`0..3`: `0 = PASSIVE_STANDBY`, `1 = BATTERY_SAVER`, `2 = ACTIVE_RELAY`, `3 = SOS_BURST`); bit `4` (`0x10`) `wifiDirectReady`; bits `3..0` (`0x0F`) `queueCountBucket` (`0..15`) |
 | **Total** | **31 B** | **Exact 31-byte budget** | `3 + 1 + 1 + 16 + 10 = 31 bytes` (never exceeds legacy 31B limit) |
+
+> **Locked `capabilityAndQueue` Byte Allocation**: Decoders MUST reject any 10-byte `0x21` service-data payload whose `protocolVersion` is not `1` or whose reserved bit `7` (`0x80`) in `capabilityAndQueue` is set. Bits `6..5` encode `powerTier` (`0..3`), bit `4` encodes `wifiDirectReady`, and bits `3..0` encode `queueCountBucket` (`0..15`).
 
 > **Important Security Rule**: Advertisement `versionAndFlags`, `inventoryDigest32`, and `capabilityAndQueue` are **unauthenticated hints** that any nearby radio can spoof. They may guide connection scheduling heuristics only—never trust authorization, responder status, or queue completeness.
 
