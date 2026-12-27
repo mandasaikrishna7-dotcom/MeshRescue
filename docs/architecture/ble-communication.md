@@ -119,7 +119,7 @@ Per [offline-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescu
 | `0..2` | `3 B` | Flags AD (`0x02, 0x01, flags`) | OS-prepended when `isConnectable = true` |
 | `3` | `1 B` | AD Length (`0x1B` = 27) | Length of type + UUID + 10B service data |
 | `4` | `1 B` | AD Type (`0x21`) | Service Data - 128-bit UUID |
-| `5..20` | `16 B` | `MESHRESCUE_SERVICE_UUID` | Unauthenticated discovery identifier |
+| `5..20` | `16 B` | `MESHRESCUE_SERVICE_UUID` | Reserved Type-4 UUID `6868e600-b21b-48dc-9c40-d771ed0f2266` (unauthenticated discovery identifier in `0x21` Service Data) |
 | `21` | `1 B` | `versionAndFlags` | **Unauthenticated hint**: bits `7..4` version (`1`), bits `3..0` flags (`hasCritical`, `hasPendingRelay`, `isVerifiedResponder`, `hasInternetGateway`) |
 | `22..25` | `4 B` | `ephemeralNodeTag` | Random 32-bit session tag rotating every **15 minutes** (and on adapter restart) |
 | `26..29` | `4 B` | `inventoryDigest32` | **Unauthenticated optimization hint only** (32-bit summary of active IDs) |
@@ -141,8 +141,17 @@ Per [offline-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescu
 
 ## 5. MeshRescue Service UUID and GATT Service/Characteristic Design
 
-### UUID Allocation (**Resolved Decision**)
-- Before implementing Milestone 3C, generate and lock **one fixed Type-4 128-bit Service UUID** (`MESHRESCUE_SERVICE_UUID`) and **five unique Type-4 128-bit Characteristic UUIDs** as constants in `BleUuidConstants` (never overlapping the Bluetooth SIG Base UUID `00000000-0000-1000-8000-00805F9B34FB`).
+### Reserved UUID Allocation (**Locked — Stage 1 Decision**)
+All MeshRescue BLE UUIDs are reserved randomly generated RFC 4122/9562 **Type-4 128-bit UUIDs** outside the Bluetooth SIG Base UUID (`0000xxxx-0000-1000-8000-00805F9B34FB`). `MESHRESCUE_SERVICE_UUID` is broadcast in legacy `0x21` BLE service-data advertisements and advertised as the primary GATT service:
+
+| Constant | Locked 128-Bit UUID | Usage |
+| :--- | :--- | :--- |
+| **`MESHRESCUE_SERVICE_UUID`** | `6868e600-b21b-48dc-9c40-d771ed0f2266` | Primary GATT Service & `0x21` Service Data advertisement UUID |
+| **`CHAR_PEER_AUTH`** | `5fdc10de-a603-445d-9450-50e0c3ba04f2` | Handshake (`HELLO_INIT..HELLO_SESSION_READY`) |
+| **`CHAR_INVENTORY`** | `36dd740c-fc9e-430f-ac14-d12d1aae081e` | Encrypted `INVENTORY_SUMMARY` & bounded `WANT_IDS` |
+| **`CHAR_DATA_TX`** | `7eb35e52-80e8-4380-80c0-3eae2d957fb8` | Server → Client encrypted envelope stream |
+| **`CHAR_DATA_RX`** | `544e291d-4d43-4361-abb8-6d8a0352583f` | Client → Server encrypted envelope stream |
+| **`CHAR_TRANSFER_ACK`** | `45c338b0-1bdc-4a7b-9a5b-1d22c85c53dc` | Link-level `TRANSFER_ACK` indications & writes |
 
 ### Proposed GATT Service Layout
 
@@ -333,17 +342,34 @@ When Peer A and Peer B discover each other concurrently and attempt dual initiat
 
 ## 8. Secure Message Exchange & Outer Protobuf Framing
 
-### Resolved Wire Serialization Decision
-- **Outer Transport Framing (`protobuf-javalite`)**: Consistent with [offline-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescue/docs/architecture/offline-communication.md), Milestone 3C will use **`protobuf-javalite`** to define the compact outer BLE transport messages (`AuthMessage`, `InventoryMessage`, `TransferAckMessage`, and `BleWireEnvelope` carrying `originPacketRawBytes` + `MutableHopHeader` fields).
-- **Signature Preservation Rule**: `CanonicalMessageCodec` signing bytes (`MESHRESCUE_V1_ORIGIN`, `MESHRESCUE_V1_HOP`, `MR_CERT_V2`, `DeliveryAckPayload`) are **preserved verbatim and never replaced by Protobuf bytes**. Protobuf carries `originPacketRawBytes` as an opaque `bytes` field alongside `MutableHopHeader` fields; verification always passes `originPacketRawBytes` + reconstructed `MeshEnvelope` to `EnvelopeSecurityProcessor.verifyEnvelope()` and `MeshRouter.processIncomingEnvelope()`.
+### Locked Dependencies & Wire Layer Separation
+- **Approved Protobuf Dependencies** (preserving existing AGP `9.0.1`, Gradle `9.1.0`, Kotlin `2.3.20`, Java `17`, `compileSdk = 36`, `targetSdk = 36`, and `minSdk = 24`):
+  - Protobuf Gradle plugin: **`0.10.1`**
+  - `com.google.protobuf:protobuf-javalite`: **`4.36.2`**
+  - `com.google.protobuf:protoc`: **`4.36.2`**
+- **Custom Outer Binary Frame vs. Protobuf Payload**:
+  - Protobuf encodes **only** the inner message payload inside the outer binary MR wire frame (`[2B magic "MR" | 1B frameType | 1B version | 4B uint32 payloadLen | <Protobuf payload> | 4B uint32 CRC32]`).
+  - Protobuf **never** replaces the 12-byte outer MR frame header/CRC32 trailer, **never** replaces the 6-byte ATT chunk header (`[streamId | chunkIndex | totalChunks]`), and **never** replaces Milestone 3B `CanonicalMessageCodec` signing bytes.
+- **Signature Preservation Rule**: `CanonicalMessageCodec` signing bytes (`MESHRESCUE_V1_ORIGIN`, `MESHRESCUE_V1_HOP`, `MR_CERT_V2`, `DeliveryAckPayload`) and Milestone 3B signing/verification behavior are unchanged. `BleWireEnvelope` carries `origin_packet_raw_bytes` unchanged verbatim without decoding and re-serializing `OriginSignedPacket`.
+
+### Approved Conceptual Protobuf Schema (`BleAuthFrame`, `BleInventoryFrame`, `BleWireEnvelope`, `BleTransferAckFrame`)
+- **Schema Governance**: All field numbers are assigned once in `.proto`, remain permanently stable across releases, and must **never** be reused (`reserved` must mark any retired tag/name). Use explicit enums (`*_UNSPECIFIED = 0` sentinel) and `oneof` variants where appropriate.
+- **Forward Compatibility**:
+  - *Unsupported Outer Versions*: The receiver checks the outer MR frame `version` byte (`version == PROTOCOL_VERSION_1`) **before** invoking Protobuf parsing; unsupported protocol versions are rejected immediately prior to allocation.
+  - *Unknown Protobuf Fields & Unknown Enum Values*: `protobuf-javalite` safely ignores unknown fields within strict byte bounds (`<= 4,096 B` / `<= 2,048 B`), while missing required fields or `*_UNSPECIFIED` / unknown enum integers are rejected cleanly (`REJECTED_INVALID` + disconnect/cooldown).
+- **Conceptual Message Roles**:
+  1. **`BleAuthFrame`**: Uses explicit role/capability enums and a `oneof` body for `HELLO_INIT`, `HELLO_CHALLENGE`, `HELLO_PROVE`, `HELLO_CONFIRM`, `HELLO_CONFIRM_ACK`, `HELLO_CONFIRM_COMPLETE`, `HELLO_CONFIRM_FINAL_ACK`, and `HELLO_SESSION_READY` (bounded within `2,048 B` plaintext control payload).
+  2. **`BleInventoryFrame`**: Uses explicit `oneof` (`Summary` vs. `WantIds`) preserving exact approved inventory rules: `INVENTORY_SUMMARY` carries `inventory_digest32` + exact 16-byte `CRITICAL` SOS / `DELIVERY_ACK` IDs and candidate IDs; `WANT_IDS` is strictly bounded to **`<= 64` IDs per frame** and **`<= 4` negotiation rounds per session**, with **no additional inventory disclosure** beyond active policy-eligible IDs (`shouldSendToPeer`).
+  3. **`BleWireEnvelope`**: Carries exact untouched `origin_packet_raw_bytes` (`bytes`) plus all mutable hop metadata and signature fields (`hop_count`, `remaining_ttl_seconds`, `relayer_device_id`, `relayer_public_key`, `previous_hop_header_hash`, `hop_signature`), bounded to **`<= 4,096 B`**. Reconstructed into `MeshEnvelope` via `CanonicalMessageCodec.decodeOriginPacket(originPacketRawBytes)` without altering origin bytes.
+  4. **`BleTransferAckFrame`**: Carries `message_id` and explicit `BleTransferAckStatus` enum (`UNSPECIFIED`, `ACCEPTED`, `DUPLICATE_ALREADY_SEEN`, `REJECTED_INVALID`, `REJECTED_EXPIRED`). Represents **BLE link-level transfer outcomes only**: it never confirms end-to-end responder/gateway delivery and never directly alters `emergency_requests` or `mesh_outbox` SQL state outside `MeshRouter` and existing repository transaction boundaries.
 
 ### End-to-End Exchange Steps
 1. Obtain active priority batch from `MeshRouter.getNextOutboundBatch()` (which already runs reboot TTL checkpointing and hop re-signing).
 2. Filter batch by verified `peerDeviceId` (`shouldSendToPeer`) and `WANT_IDS` returned by the peer during `INVENTORY_SYNC`.
 3. Encode `BleWireEnvelope` (`protobuf-javalite`), verifying serialized protobuf envelope size `<= 4,096` bytes (`MAX_BLE_ENVELOPE_BYTES`).
-4. Wrap in the 12-byte outer wire frame (`<= 4,108` bytes), encrypt with AES-256-GCM (`28 B` cipher overhead), fragment to negotiated ATT MTU, and send.
-5. Receiver enforces pre-decryption cumulative size bounds (`<= 4,136 B`), decrypts & verifies GCM tag + frame counter sequentially, validates the decrypted outer frame (`<= 4,108 B`) + CRC32 + protobuf envelope payload (`<= 4,096 B`), parses `BleWireEnvelope`, calls `MeshRouter.processIncomingEnvelope()`, and sends `TRANSFER_ACK(ACCEPTED | DUPLICATE_ALREADY_SEEN | REJECTED_INVALID | REJECTED_EXPIRED)` over `CHAR_TRANSFER_ACK`.
-6. Only upon receiving `ACCEPTED` or `DUPLICATE_ALREADY_SEEN` does Sender call `MeshRouter.recordPeerRelaySuccess(...)` (updating `peer_relays` and local `RELAYED_TO_PEER` without marking responder/gateway delivery).
+4. Wrap in the 12-byte outer MR frame (`<= 4,108` bytes), encrypt with AES-256-GCM (`28 B` cipher overhead, `<= 4,136` bytes), fragment to negotiated ATT MTU, and send.
+5. Receiver enforces pre-decryption cumulative size bounds (`<= 4,136 B` for data; `<= 2,088 B` for encrypted control), decrypts & verifies GCM tag + frame counter sequentially, validates the decrypted outer MR frame (`<= 4,108 B` / `<= 2,060 B`) + CRC32 + protobuf payload (`<= 4,096 B` / `<= 2,048 B`), parses Protobuf, calls `MeshRouter.processIncomingEnvelope()`, and sends `BleTransferAckFrame` over `CHAR_TRANSFER_ACK`.
+6. Only upon receiving `ACCEPTED` or `DUPLICATE_ALREADY_SEEN` does Sender call `MeshRouter.recordPeerRelaySuccess(...)` via `MeshRouter` (updating `peer_relays` and local `RELAYED_TO_PEER` without marking responder/gateway delivery).
 
 ---
 
@@ -353,16 +379,18 @@ When Peer A and Peer B discover each other concurrently and attempt dual initiat
 
 | Layer / Unit | Maximum Size | Definition |
 | :--- | :--- | :--- |
-| **Signed Envelope (`MAX_BLE_ENVELOPE_BYTES`)** | **`4,096` bytes** | Maximum serialized protobuf envelope (`BleWireEnvelope` containing `originPacketRawBytes` + `MutableHopHeader`). |
+| **Plaintext Control Payload (`MAX_CONTROL_PAYLOAD_BYTES`)** | **`2,048` bytes** | Maximum plaintext Protobuf payload on `CHAR_PEER_AUTH`, `CHAR_INVENTORY`, and `CHAR_TRANSFER_ACK`. |
+| **Unencrypted Control Outer Frame (`MAX_CONTROL_OUTER_FRAME_BYTES`)** | **`2,060` bytes** | `2,048 B` plaintext control payload + `12 B` outer MR framing overhead (used pre-session on `CHAR_PEER_AUTH` `HELLO_INIT..HELLO_PROVE`). |
+| **Encrypted Control Link Unit (`MAX_ENCRYPTED_CONTROL_BYTES`)** | **`2,088` bytes** | `2,060 B` control outer frame + `28 B` AES-256-GCM nonce/tag (`HELLO_CONFIRM..HELLO_SESSION_READY`, `CHAR_INVENTORY`, `CHAR_TRANSFER_ACK`). |
+| **Signed Data Envelope (`MAX_BLE_ENVELOPE_BYTES`)** | **`4,096` bytes** | Maximum serialized `BleWireEnvelope` Protobuf payload (`origin_packet_raw_bytes` + mutable hop fields). |
 | **Outer Wire Frame Framing Overhead** | **`12` bytes** | `2B magic ("MR")` + `1B frameType` + `1B version` + `4B uint32 payloadLen` (header = `8 B`) + `4B uint32 CRC32` (trailer = `4 B`). |
-| **Complete Outer Wire Frame (`MAX_OUTER_WIRE_FRAME_BYTES`)** | **`4,108` bytes** | Exact upper bound of complete logical wire frame: **`4,096 + 12 = 4,108` bytes**. |
-| **Session AES-GCM Encryption Wrapper** | **`+28` bytes** (`4,136` B max) | `12B nonce` + `16B GCM auth tag` wrapping a post-handshake outer wire frame (`<= 4,108 B`) so a full `4,096 B` envelope never overflows frame headroom. |
-| **Control / Inventory Frame Cap** | **`2,048` bytes** payload (`2,060 B` outer) | `CHAR_PEER_AUTH` and `CHAR_INVENTORY` payloads are strictly capped at `2,048` bytes. |
+| **Complete Data Outer Wire Frame (`MAX_OUTER_WIRE_FRAME_BYTES`)** | **`4,108` bytes** | Exact upper bound of complete logical data outer frame: **`4,096 + 12 = 4,108` bytes**. |
+| **Global Maximum Encrypted Link Unit (`MAX_ENCRYPTED_LINK_UNIT_BYTES`)** | **`4,136` bytes** | `4,108 B` data outer frame + `28 B` AES-256-GCM (`12B nonce` + `16B tag`); preserves full `4,096 B` signed envelope capacity. |
 
 ### Fragmentation & Reassembly Rules (`BlePacketFramer`)
 - **ATT Chunk Header (`6` bytes)**: `[2B uint16 streamId] [2B uint16 chunkIndex] [2B uint16 totalChunks] [chunkData]`.
 - **MTU Adaptation**: Negotiate `requestMtu(512)` (fallback minimum `MTU = 23` -> `20 B` ATT payload -> `14 B` `chunkData` per chunk).
-  - Maximum chunk count for an encrypted `4,136 B` unit at `MTU = 23` is `ceil(4136 / 14) = 296` chunks (or `294` chunks for unencrypted `4,108 B` frame). Reject any header advertising `totalChunks == 0` or `totalChunks > 296`.
+  - Global maximum chunk count for a `4,136 B` encrypted link unit at `MTU = 23` is `ceil(4136 / 14) = 296` chunks (or `150` chunks for a `2,088 B` encrypted control unit, `148` chunks for a `2,060 B` unencrypted auth frame). Reject `totalChunks == 0` or `totalChunks > 296` (and enforce per-characteristic limits).
 - **Duplicate & Out-of-Order Chunk Handling**:
   - Because `GattOperationQueue` enforces serialized ordered writes/notifications on a single GATT link, expected arrival order is `chunkIndex == 0, 1, ..., totalChunks - 1`.
   - *Duplicate chunk*: If `chunkIndex == expectedChunkIndex - 1` (retransmission) and identical to the previously received slice, ignore idempotently without growing the buffer. Any duplicate with different bytes/length aborts the stream.
@@ -371,8 +399,8 @@ When Peer A and Peer B discover each other concurrently and attempt dual initiat
   - `streamId` increments monotonically (`0..65535`, skipping reuse within the same connection).
   - Each direction permits **at most 1 active in-flight `streamId`**. If a chunk arrives with `streamId != activeStreamId` while `activeStreamId` is incomplete, reject the colliding transfer, wipe the incomplete reassembly buffer, and close/reset the session cleanly. Also reject any `chunkIndex == 0` reusing an already-completed `streamId` in the current session.
 - **Strict Pre-Decryption Allocation & Post-Decryption Framing Checks**:
-  - *Before decryption (during reassembly)*: On `chunkIndex == 0`, validate `totalChunks in 1..296` and cap cumulative encrypted bytes against **`4,136` bytes** (or `2,060` bytes for unencrypted pre-session `CHAR_PEER_AUTH`) **before** allocating or resizing the single per-direction reassembly buffer. Never allocate based on an untrusted length field.
-  - *After authenticated decryption (`AES-256-GCM` tag succeeds)*: Validate that the decrypted complete outer wire frame does not exceed **`4,108` bytes**, check the 12-byte outer frame header/magic/trailing `CRC32`, and enforce envelope `payloadLen <= 4,096` bytes (`2,048` bytes for `CHAR_INVENTORY`) **before** invoking `protobuf-javalite` decoding.
+  - *Before decryption (during reassembly)*: On `chunkIndex == 0`, validate `totalChunks` (`<= 296` global; `<= 150` encrypted control; `<= 148` unencrypted pre-session auth) and cap cumulative incoming bytes against **`4,136` bytes** (`CHAR_DATA_TX`/`CHAR_DATA_RX`), **`2,088` bytes** (encrypted `CHAR_PEER_AUTH`, `CHAR_INVENTORY`, `CHAR_TRANSFER_ACK`), or **`2,060` bytes** (unencrypted pre-session `CHAR_PEER_AUTH` `HELLO_INIT..HELLO_PROVE`) **before** allocating or resizing the single per-direction reassembly buffer. Never allocate based on an untrusted length field.
+  - *After authenticated decryption (`AES-256-GCM` tag succeeds)*: Validate that the decrypted complete outer MR frame does not exceed **`4,108` bytes** (data) or **`2,060` bytes** (control), check the 12-byte outer frame header/magic/`version`/`CRC32`, and enforce Protobuf `payloadLen <= 4,096` bytes (data) or **`<= 2,048` bytes** (control) **before** invoking `protobuf-javalite` decoding.
 - **Maximum Reassembly Lifetime & Incomplete-Transfer Cleanup**:
   - Maximum lifetime for any single reassembled frame is **`10` seconds** from `chunkIndex == 0` (`3` seconds max idle gap between consecutive chunks).
   - On timeout, disconnect, `streamId` collision, AES-GCM verification failure, or CRC mismatch, immediately zero/clear and release the temporary reassembly buffer. Partial chunks are **never** written to Room or passed to Protobuf/decoders.
@@ -489,7 +517,7 @@ When Peer A and Peer B discover each other concurrently and attempt dual initiat
 - **Session Eavesdropping & MitM**: Mitigated by Ephemeral ECDH (forward secrecy) + HKDF-SHA-256 directional keys + AES-256-GCM with unique monotonic 96-bit nonces and transcript-bound `AAD`.
 - **Impersonation & `peer_relays` Poisoning**: Mitigated by full-transcript mutual ECDSA signatures (`HELLO_CHALLENGE`/`HELLO_PROVE`) and synchronized `HELLO_CONFIRM` / `HELLO_CONFIRM_ACK` / `HELLO_CONFIRM_COMPLETE` / `HELLO_CONFIRM_FINAL_ACK` / `HELLO_SESSION_READY` verification before trusting `peerDeviceId` or entering `INVENTORY_SYNC`.
 - **Replay & Infinite Looping**: Mitigated within sessions by monotonic GCM frame counters (`0..1` C2S & `0..2` S2C handshake; `>= 2` C2S & `>= 3` S2C post-handshake), `MAX_FRAMES_PER_SESSION` / `5m` rotation limits, and `HELLO` nonces, and across hops/sessions by `seen_messages`, `delivery_acks` unique tuples, `maxHops`, and monotonic/reboot-penalized TTL.
-- **Memory Exhaustion / Malformed Packets**: Mitigated by pre-decryption allocation bounds (`totalChunks <= 296`, cumulative encrypted bytes `<= 4,136 B`), post-decryption frame validation (outer wire frame `<= 4,108 B`, protobuf envelope payload `<= 4,096 B`), per-frame `10s` cleanup, and bounded `WANT_IDS` (`<= 64` IDs).
+- **Memory Exhaustion / Malformed Packets**: Mitigated by pre-decryption allocation bounds (`totalChunks <= 296`, cumulative bytes `<= 4,136 B` global / `<= 2,088 B` encrypted control / `<= 2,060 B` pre-session auth), post-decryption outer frame checks (`<= 4,108 B` data / `<= 2,060 B` control, `version`, `CRC32`), Protobuf payload limits (`<= 4,096 B` / `<= 2,048 B`), per-frame `10s` cleanup, and bounded `WANT_IDS` (`<= 64` IDs).
 - **Backup Exposure (Resolved Decision)**: Sensitive `meshrescue.db` tables (`emergency_requests`, `mesh_outbox`, `seen_messages`, `delivery_acks`, `peer_relays`) and identity metadata will be excluded from cloud backup and device-to-device transfer via explicit backup/extraction rules.
 
 ---
@@ -503,7 +531,10 @@ Before physical radio testing, Milestone 3C unit tests using loopback/fake GATT 
    - Lost `HELLO_CONFIRM_ACK`, lost `HELLO_CONFIRM_COMPLETE`, lost or rejected `HELLO_CONFIRM_FINAL_ACK`, lost `HELLO_SESSION_READY`, tampered `HELLO_SESSION_READY` (wrong `S2C` counter `!= 2`, bad GCM tag, wrong `"MR_SESSION_READY_V1"`/`transcriptHash`), ATT indication/write `GATT_SUCCESS` alone without server/client application-level confirmation (verifying Client does not enter `INVENTORY_SYNC` on `HELLO_CONFIRM_FINAL_ACK` `GATT_SUCCESS` alone when Server rejects the ACK or drops `HELLO_SESSION_READY`, and Server does not enter `INVENTORY_SYNC` before verifying `HELLO_CONFIRM_FINAL_ACK` and queuing `HELLO_SESSION_READY`), failed GATT indication/write status, `4s` timeout, invalid ECDSA signature, or replayed `HELLO` nonces prevent premature `INVENTORY_SYNC` entry, wipe keys/buffers, apply `60s` cooldown, and reject premature `CHAR_INVENTORY` writes.
 3. **AES-GCM Tampering, Nonce Uniqueness & Session Limits**: Bit-flipping ciphertext, GCM auth tag, or `AAD`, replaying/reordering a frame counter across characteristics (`frameCounter <= lastAcceptedCounter`), or reaching `MAX_FRAMES_PER_SESSION = 2_048` / `MAX_SESSION_DURATION_MS = 5 minutes` forces clean closure and requires a fresh handshake; outbound directional nonces never repeat.
 4. **Fragmentation at `MTU = 23`**: Envelopes up to `4,096` bytes fragment into `14 B` chunk slices (`MTU = 23`) and reassemble identically end-to-end.
-5. **Maximum-Size Frame Boundary**: Exactly `4,096 B` signed envelope inside a `4,108 B` complete outer wire frame (`12 B` overhead) succeeds; `4,097 B` envelope or `4,109 B` outer wire frame is rejected before allocation/parsing.
+5. **Maximum-Size Frame Boundaries**:
+   - Data frames: `4,096 B` signed envelope / `4,108 B` outer MR frame / `4,136 B` encrypted link unit succeeds; `4,097 B` envelope, `4,109 B` outer frame, or `4,137 B` encrypted unit is rejected before allocation/parsing.
+   - Control frames: `2,048 B` plaintext control payload / `2,060 B` unencrypted outer frame / `2,088 B` encrypted control unit succeeds; oversized control frames are rejected before allocation/parsing.
+   - Unsupported outer MR `version` and unknown/unspecified Protobuf enums fail cleanly while maintaining forward compatibility for unknown optional Protobuf fields within caps.
 6. **Duplicate, Missing, and Out-of-Order Chunks**: Identical duplicate `chunkIndex` retransmission is handled safely; modified duplicate bytes, skipped/missing `chunkIndex`, or out-of-order jumps abort cleanly.
 7. **Reassembly Timeout & Memory Limits**: Exceeding `3s` chunk idle / `10s` frame lifetime, colliding `streamId`, or advertising `totalChunks > 296` cleans up temporary buffers and enforces strict memory caps.
 8. **Inventory Digest Collision & Spoofing**: Spoofed/colliding `inventoryDigest32` or spoofed ad flags do not suppress `CRITICAL` SOS exchange or bypass the periodic 5-minute full inventory sync.
@@ -522,12 +553,12 @@ Standard emulators cannot verify real BLE advertising, hardware `ScanFilter`s, M
 ## 19. Resolved Architectural Decisions & Remaining Implementation Parameters
 
 ### Resolved Decisions
-1. **Outer Wire Transport Serialization**: Use **`protobuf-javalite`** in Milestone 3C for outer BLE transport framing (matching [offline-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescue/docs/architecture/offline-communication.md)), while **preserving `CanonicalMessageCodec` signing bytes verbatim**.
-2. **Service & Characteristic UUIDs**: Allocate **one fixed Type-4 128-bit Service UUID** and **five unique 128-bit Characteristic UUIDs** in `BleUuidConstants` before coding Milestone 3C.
+1. **Outer Wire Transport Serialization & Versions**: Use Protobuf Gradle plugin **`0.10.1`**, **`protobuf-javalite` `4.36.2`**, and **`protoc` `4.36.2`** in Milestone 3C for inner Protobuf payloads (`BleAuthFrame`, `BleInventoryFrame`, `BleWireEnvelope`, `BleTransferAckFrame`), wrapped inside the custom 12-byte outer MR frame and 6-byte ATT chunk headers, while **preserving `CanonicalMessageCodec` signing bytes and Milestone 3B signing verbatim** (matching [offline-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescue/docs/architecture/offline-communication.md)).
+2. **Locked Service & Characteristic UUIDs**: Reserved MeshRescue Type-4 128-bit UUIDs are locked in §5 (`MESHRESCUE_SERVICE_UUID = 6868e600-b21b-48dc-9c40-d771ed0f2266` plus the five GATT characteristics).
 3. **API 24–25 Discovery Scope**: API 24–25 discovery runs only during foreground or user-started active `MeshForegroundService` sessions (`PendingIntent` BLE scans require API 26+).
 4. **Backup & Device-Transfer Rules**: Exclude sensitive MeshRescue SQLite files (`meshrescue.db`, WAL/SHM) and cryptographic identity stores from cloud backup and device-to-device transfer via explicit `allowBackup` / `dataExtractionRules` / `fullBackupContent` configuration, while optionally keeping non-sensitive UI settings where appropriate.
 5. **Agency Root Key Provisioning**: Production agency ECDSA P-256 root public keys are a separate pre-release provisioning task; Milestone 3C development and test verification will use **test-only development root keys** (never embedded production private keys).
 
 ### Remaining Implementation Details to Finalize During 3C Coding
-- Exact generated Type-4 128-bit UUID string literals for `BleUuidConstants` and `.proto` message/field numbers in the new Milestone 3C `.proto` schema.
+- Exact stable Protobuf field numbers assigned once when creating the `.proto` file in Stage 1 (never reused once assigned).
 - Empirical tuning of scan burst/rest intervals (`30s/60s` and `5s/25s`) and default MTU preference (`512` vs `247`) during physical multi-device battery/reliability tests.

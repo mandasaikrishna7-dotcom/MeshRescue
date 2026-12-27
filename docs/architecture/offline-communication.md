@@ -152,11 +152,10 @@ To preserve end-to-end cryptographic integrity across hops, `MeshEnvelope` is sp
 
 ### Explicit Payload Size Limits & Pre-Parse Validation
 Before running Protocol Buffers deserialization on untrusted bytes received over BLE or Wi-Fi Direct, the transport receiver **must** enforce strict bounds:
-1. **Envelope Byte Caps**:
-   - **BLE GATT single envelope limit**: `4,096 bytes (4 KB)` max.
+1. **Envelope Byte Caps (Inner Protocol Payloads)**:
+   - **BLE GATT single envelope limit**: `4,096 bytes (4 KB)` max (`2,048 bytes` max for BLE inventory/control payloads). On the BLE radio link, custom outer MR framing (`+12 B`) and session AES-256-GCM encryption (`+28 B`) yield `2,060 B` / `2,088 B` (control) and `4,108 B` / `4,136 B` (global encrypted link unit) as specified in [ble-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescue/docs/architecture/ble-communication.md).
    - **Wi-Fi Direct single envelope limit**: `65,536 bytes (64 KB)` max.
    - **Wi-Fi Direct session batch limit**: `2,097,152 bytes (2 MB)` max per connection.
-   - **BLE Inventory / Exact ID batch frame limit**: `2,048 bytes (2 KB)` max.
 2. **Pre-Parse Framing Checks**:
    - Read 4-byte unsigned length header; immediately close/reject and apply peer cooldown if `length <= 0` or `length > transportMaxBytes`.
    - Verify trailing CRC32 / frame checksum before allocating parser buffers.
@@ -258,7 +257,7 @@ MeshRescue uses a **single `Service Data - 128-bit UUID` (`0x21`) AD structure**
 | `0..2` | **3 bytes** | Flags AD (`0x02, 0x01, flags`) — added by Android when connectable |
 | `3` | **1 byte** | Service Data AD Length (`0x1B` = 27 bytes following) |
 | `4` | **1 byte** | AD Type (`0x21` = Service Data - 128-bit UUID) |
-| `5..20` | **16 bytes** | MeshRescue 128-bit Service UUID |
+| `5..20` | **16 bytes** | MeshRescue 128-bit Service UUID (`6868e600-b21b-48dc-9c40-d771ed0f2266`, reserved Type-4 UUID) |
 | `21` | **1 byte** | `Header`: upper 4 bits `protocolVersion` (`1`), lower 4 bits `flags` (`bit0: hasCritical`, `bit1: hasPendingRelay`, `bit2: isResponder`, `bit3: hasInternetGateway`) |
 | `22..25` | **4 bytes** | `ephemeralNodeTag` (rotates every ~15 minutes; prevents passive MAC/tag tracking) |
 | `26..29` | **4 bytes** | `inventoryDigest32` (32-bit FNV/CRC summary of current outbox IDs to skip empty connects) |
@@ -434,7 +433,7 @@ Because intermediate devices move unpredictably and do not maintain static rever
   - Implement split `OriginSignedPacket` + `MutableHopHeader`, deterministic canonical byte encoder, `SHA256withECDSA` (`AndroidKeyStore`) signer/verifier, bundled root-key cert validator, pre-parse size validators, relative-TTL accounting, `MeshRouter` (dedup, exact critical ID check, ACK routing), and `MeshRescueDatabase` v2 migration (`mesh_outbox`, `seen_messages`, `peer_relays`, `delivery_acks`).
   - Unit-test `A → B → C` forwarding, hash chaining, TTL across simulated reboots, signature separation, and ACK short-circuiting without hardware.
 - **Milestone 3C — BLE Discovery & Communication**:
-  - Implement API 24–36 permission & Location Mode checker, `PendingIntent` scan receiver, `MeshForegroundService` (foreground-started with Android 12+/14+ guards), 31-byte `0x21` BLE advertiser/scanner, and chunked BLE GATT transfer with exact critical SOS ID verification.
+  - Implement the detailed design in [ble-communication.md](file:///c:/Users/manda/OneDrive/Desktop/meshrescue/docs/architecture/ble-communication.md): outer Protobuf transport framing (`protobuf-javalite 4.36.2` / Gradle plugin `0.10.1` preserving `CanonicalMessageCodec` signing bytes), locked Type-4 UUIDs (`6868e600-b21b-48dc-9c40-d771ed0f2266` service + 5 GATT characteristics), API 24–36 permission & Location Mode checker, `PendingIntent` scan receiver, `MeshForegroundService` (foreground-started with Android 12+/14+ guards), 31-byte `0x21` BLE advertiser/scanner, ECDH+AES-GCM session security, and chunked BLE GATT transfer with exact critical SOS ID verification.
 - **Milestone 3D — Wi-Fi Direct & Bulk Synchronization**:
   - Implement `WifiP2pManager` escalation (`> 2 KB`), `ConnectivityManager`/gateway conflict coordination, interrupted chunk cleanup/resume, and `DELIVERY_ACK` reverse routing back to origin.
 - **Milestone 3E — Multi-Device Reliability Testing**:
