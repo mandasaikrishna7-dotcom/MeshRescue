@@ -35,9 +35,8 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    (applicationContext as? MeshRescueApplication)
-      ?.appContainer
-      ?.bleRuntimeController
-      ?.refreshSystemState()
+    val container = (applicationContext as? MeshRescueApplication)?.appContainer ?: return
+    container.bleRuntimeController.refreshSystemState()
+    container.wifiDirectManager.refreshSystemState()
   }
 }

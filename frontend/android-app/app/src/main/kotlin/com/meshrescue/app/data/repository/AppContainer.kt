@@ -7,6 +7,7 @@ import com.meshrescue.app.communication.bluetooth.AndroidBleGattClientBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleGattServerBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleScannerBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleSystemStateObserver
+import com.meshrescue.app.communication.bluetooth.BleAdvertiseRequest
 import com.meshrescue.app.communication.bluetooth.BleAdvertiserManager
 import com.meshrescue.app.communication.bluetooth.BleAdvertiserState
 import com.meshrescue.app.communication.bluetooth.BleCapabilityChecker
@@ -28,6 +29,11 @@ import com.meshrescue.app.communication.messaging.BundledAgencyTrustVerifier
 import com.meshrescue.app.communication.messaging.EnvelopeSecurityProcessor
 import com.meshrescue.app.communication.messaging.MeshRouter
 import com.meshrescue.app.communication.messaging.MessageSigner
+import com.meshrescue.app.communication.wifi.AndroidWifiDirectBackend
+import com.meshrescue.app.communication.wifi.AndroidWifiDirectSystemStateObserver
+import com.meshrescue.app.communication.wifi.WifiDirectCapabilityChecker
+import com.meshrescue.app.communication.wifi.WifiDirectManager
+import com.meshrescue.app.communication.wifi.WifiDirectPermissionChecker
 import com.meshrescue.app.core.common.UuidV7Generator
 import com.meshrescue.app.data.local.database.DatabaseTransactionRunner
 import com.meshrescue.app.data.local.database.MeshRescueDatabase
@@ -50,6 +56,10 @@ class AppContainer(context: Context) {
   }
 
   private val bleRuntimeScope: CoroutineScope by lazy {
+    CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  }
+
+  private val wifiRuntimeScope: CoroutineScope by lazy {
     CoroutineScope(SupervisorJob() + Dispatchers.Default)
   }
 
@@ -200,6 +210,11 @@ class AppContainer(context: Context) {
       powerPolicy = blePowerPolicy,
       batteryStateProvider = bleBatteryStateProvider,
       coroutineScope = bleRuntimeScope,
+      advertiseRequestProvider = {
+        BleAdvertiseRequest(
+          wifiDirectReady = wifiDirectSystemStateObserver.state.value.isReadyForConnections,
+        )
+      },
       connectionManager = bleConnectionManager,
     )
   }
@@ -209,6 +224,34 @@ class AppContainer(context: Context) {
       context = appContext,
       runtimeController = bleRuntimeController,
       systemStateObserver = bleSystemStateObserver,
+    )
+  }
+
+  val wifiDirectPermissionChecker: WifiDirectPermissionChecker by lazy {
+    WifiDirectPermissionChecker(appContext)
+  }
+
+  val wifiDirectCapabilityChecker: WifiDirectCapabilityChecker by lazy {
+    WifiDirectCapabilityChecker(appContext, wifiDirectPermissionChecker)
+  }
+
+  val wifiDirectSystemStateObserver: AndroidWifiDirectSystemStateObserver by lazy {
+    AndroidWifiDirectSystemStateObserver(
+      context = appContext,
+      permissionChecker = wifiDirectPermissionChecker,
+      capabilityChecker = wifiDirectCapabilityChecker,
+    )
+  }
+
+  val wifiDirectManager: WifiDirectManager by lazy {
+    WifiDirectManager(
+      identitySigner = messageSigner,
+      meshRouter = meshRouter,
+      isMessageAlreadyKnown = { messageId -> meshQueueRepository.isDuplicateMessage(messageId) },
+      systemStateObserver = wifiDirectSystemStateObserver,
+      backend = AndroidWifiDirectBackend(appContext, wifiDirectPermissionChecker),
+      coroutineScope = wifiRuntimeScope,
+      autoConnectDiscoveredPeers = true,
     )
   }
 }

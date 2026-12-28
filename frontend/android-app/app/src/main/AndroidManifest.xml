@@ -2,21 +2,26 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- BLE is optional at install time so non-BLE devices can still run local offline storage. -->
+    <!-- BLE and Wi-Fi Direct are optional at install time so devices missing either radio still run. -->
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.wifi.direct"
+        android:required="false" />
 
-    <!-- Legacy Bluetooth & Location permissions scoped to Android 7.0–11 (API 24–30) for BLE. -->
+    <!-- Legacy Bluetooth permissions scoped to Android 7.0–11 (API 24–30). -->
     <uses-permission
         android:name="android.permission.BLUETOOTH"
         android:maxSdkVersion="30" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
+
+    <!-- Fine location required for BLE scan (API 24–30) and Wi-Fi Direct discovery (API 24–32). -->
     <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+        android:maxSdkVersion="32" />
 
     <!-- Android 12+ (API 31–36) Bluetooth runtime permissions; MeshRescue never infers location from BLE scans. -->
     <uses-permission
@@ -25,6 +30,17 @@
         tools:targetApi="31" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Wi-Fi Direct state, local P2P TCP sockets, and Android 13+ (API 33–36) nearby Wi-Fi permission. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="33" />
 
     <!-- Notification visibility (API 33+) & connectedDevice FGS permissions (API 34+ prerequisites). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

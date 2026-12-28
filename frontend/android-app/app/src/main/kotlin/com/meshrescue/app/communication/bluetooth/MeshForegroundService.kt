@@ -16,6 +16,7 @@ import androidx.core.app.ServiceCompat
 import com.meshrescue.app.MainActivity
 import com.meshrescue.app.MeshRescueApplication
 import com.meshrescue.app.R
+import com.meshrescue.app.communication.wifi.WifiDirectStopReason
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,6 +65,7 @@ class MeshForegroundService : Service() {
     when (intent.action) {
       ACTION_STOP_MESH -> {
         container.bleServiceController.onExplicitStopCompleted()
+        runCatching { container.wifiDirectManager.stop(WifiDirectStopReason.USER_STOP) }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
         return START_NOT_STICKY
@@ -139,6 +141,14 @@ class MeshForegroundService : Service() {
         ) {
           PromotedStartResult.Started -> {
             ensureStateObservation(container)
+            when (requestedMode) {
+              BleRuntimeDesiredMode.ACTIVE_RELAY,
+              BleRuntimeDesiredMode.SOS_URGENT_BURST,
+              -> runCatching { container.wifiDirectManager.start(startDiscoveryIfReady = true) }
+              BleRuntimeDesiredMode.PASSIVE_MONITOR,
+              BleRuntimeDesiredMode.STOPPED,
+              -> runCatching { container.wifiDirectManager.stop(WifiDirectStopReason.USER_STOP) }
+            }
             return START_NOT_STICKY
           }
 
@@ -185,6 +195,7 @@ class MeshForegroundService : Service() {
       stopSelf()
     } else {
       container.bleRuntimeController.refreshSystemState()
+      runCatching { container.wifiDirectManager.refreshSystemState() }
     }
   }
 
@@ -198,6 +209,9 @@ class MeshForegroundService : Service() {
     val container = (applicationContext as? MeshRescueApplication)?.appContainer
     if (container != null && container.bleRuntimeController.state.value.isServiceActive) {
       container.bleServiceController.onUnexpectedServiceDestroyed()
+    }
+    if (container != null) {
+      runCatching { container.wifiDirectManager.stop(WifiDirectStopReason.USER_STOP) }
     }
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     super.onDestroy()
