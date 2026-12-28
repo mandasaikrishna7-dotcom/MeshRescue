@@ -3,16 +3,25 @@ package com.meshrescue.app.data.repository
 import android.content.Context
 import com.meshrescue.app.communication.bluetooth.AndroidBleAdvertiserBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleBatteryStateProvider
+import com.meshrescue.app.communication.bluetooth.AndroidBleGattClientBackend
+import com.meshrescue.app.communication.bluetooth.AndroidBleGattServerBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleScannerBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleSystemStateObserver
 import com.meshrescue.app.communication.bluetooth.BleAdvertiserManager
+import com.meshrescue.app.communication.bluetooth.BleAdvertiserState
 import com.meshrescue.app.communication.bluetooth.BleCapabilityChecker
+import com.meshrescue.app.communication.bluetooth.BleConnectionManager
+import com.meshrescue.app.communication.bluetooth.BleGattClient
+import com.meshrescue.app.communication.bluetooth.BleGattServer
+import com.meshrescue.app.communication.bluetooth.BleInventorySyncAdapter
 import com.meshrescue.app.communication.bluetooth.BlePermissionChecker
 import com.meshrescue.app.communication.bluetooth.BlePowerPolicy
+import com.meshrescue.app.communication.bluetooth.BleProtocolConstants
 import com.meshrescue.app.communication.bluetooth.BleRuntimeController
 import com.meshrescue.app.communication.bluetooth.BleScanRateLimiter
 import com.meshrescue.app.communication.bluetooth.BleScannerManager
 import com.meshrescue.app.communication.bluetooth.BleServiceController
+import com.meshrescue.app.communication.bluetooth.MutableBleGattServerListener
 import com.meshrescue.app.communication.discovery.PeerDiscoveryManager
 import com.meshrescue.app.communication.messaging.AndroidKeystoreDeviceIdentity
 import com.meshrescue.app.communication.messaging.BundledAgencyTrustVerifier
@@ -129,6 +138,59 @@ class AppContainer(context: Context) {
     )
   }
 
+  private val gattServerListenerBridge = MutableBleGattServerListener()
+
+  val bleInventorySyncAdapter: BleInventorySyncAdapter by lazy {
+    BleInventorySyncAdapter(
+      meshRouter = meshRouter,
+      localDeviceId = messageSigner.deviceId,
+      isMessageAlreadyKnown = { messageId -> meshQueueRepository.isDuplicateMessage(messageId) },
+    )
+  }
+
+  val bleGattClients: List<BleGattClient> by lazy {
+    List(BleProtocolConstants.MAX_CONCURRENT_OUTGOING_GATT_CRITICAL) {
+      BleGattClient(
+        systemStateProvider = { bleSystemStateObserver.state.value },
+        peerDiscoveryManager = peerDiscoveryManager,
+        backend = AndroidBleGattClientBackend(appContext),
+      )
+    }
+  }
+
+  val bleGattClient: BleGattClient
+    get() = bleGattClients.first()
+
+  val bleGattServer: BleGattServer by lazy {
+    BleGattServer(
+      systemStateProvider = { bleSystemStateObserver.state.value },
+      backend = AndroidBleGattServerBackend(appContext),
+      listener = gattServerListenerBridge,
+    )
+  }
+
+  val bleConnectionManager: BleConnectionManager by lazy {
+    BleConnectionManager(
+      identitySigner = messageSigner,
+      syncAdapter = bleInventorySyncAdapter,
+      systemStateProvider = { bleSystemStateObserver.state.value },
+      peerDiscoveryManager = peerDiscoveryManager,
+      gattClients = bleGattClients,
+      gattServer = bleGattServer,
+      coroutineScope = bleRuntimeScope,
+      localEphemeralTagProvider = {
+        when (val advState = bleAdvertiserManager.state.value) {
+          is BleAdvertiserState.Advertising -> advState.ephemeralNodeTag
+          is BleAdvertiserState.Starting -> advState.ephemeralNodeTag
+          else -> null
+        }
+      },
+      onLocalEqualTagCollision = { bleAdvertiserManager.rotateTagAndRestart() },
+    ).also { manager ->
+      gattServerListenerBridge.setDelegate(manager.serverListener)
+    }
+  }
+
   val bleRuntimeController: BleRuntimeController by lazy {
     BleRuntimeController(
       systemStateObserver = bleSystemStateObserver,
@@ -138,6 +200,7 @@ class AppContainer(context: Context) {
       powerPolicy = blePowerPolicy,
       batteryStateProvider = bleBatteryStateProvider,
       coroutineScope = bleRuntimeScope,
+      connectionManager = bleConnectionManager,
     )
   }
 

@@ -80,6 +80,7 @@ class BleRuntimeController(
   private val coroutineScope: CoroutineScope,
   private val advertiseRequestProvider: () -> BleAdvertiseRequest = { BleAdvertiseRequest() },
   private val peerPruneIntervalMs: Long = DEFAULT_PEER_PRUNE_INTERVAL_MS,
+  private val connectionManager: BleConnectionManager? = null,
 ) : AutoCloseable {
   init {
     require(peerPruneIntervalMs >= 1_000L) {
@@ -206,6 +207,7 @@ class BleRuntimeController(
       if (activeGen == null) {
         advertiserManager.onSystemStateChanged(sys)
         scannerManager.onSystemStateChanged(sys)
+        connectionManager?.onSystemStateChanged(sys)
         synchronized(stateLock) {
           publishSnapshotLocked()
           return _state.value
@@ -267,6 +269,11 @@ class BleRuntimeController(
       }
 
     cancelJobs(jobsToCancel)
+    if (markShutDown) {
+      connectionManager?.shutdown()
+    } else {
+      connectionManager?.stop(toConnectionManagerStopReason(cause))
+    }
     scannerManager.stopScanning()
     advertiserManager.stopAdvertising()
     systemStateObserver.stop()
@@ -319,6 +326,8 @@ class BleRuntimeController(
       dutyToCancel?.cancel()
       scannerManager.onSystemStateChanged(refreshedSystemState)
       advertiserManager.onSystemStateChanged(refreshedSystemState)
+      connectionManager?.start(modeNow)
+      connectionManager?.onRuntimeModeAndStateChanged(modeNow, refreshedSystemState)
       synchronized(stateLock) {
         if (expectedGeneration == sessionGeneration) {
           publishSnapshotLocked()
@@ -358,6 +367,9 @@ class BleRuntimeController(
       dutyToCancel?.cancel()
       scannerManager.onSystemStateChanged(refreshedSystemState)
     }
+
+    connectionManager?.start(modeNow)
+    connectionManager?.onRuntimeModeAndStateChanged(modeNow, refreshedSystemState)
 
     synchronized(stateLock) {
       if (expectedGeneration == sessionGeneration) {
@@ -644,6 +656,16 @@ class BleRuntimeController(
       lastStopCause = lastStopCause,
     )
   }
+
+  private fun toConnectionManagerStopReason(cause: BleRuntimeStopCause): BleConnectionManagerStopReason =
+    when (cause) {
+      BleRuntimeStopCause.USER_STOP -> BleConnectionManagerStopReason.USER_STOP
+      BleRuntimeStopCause.SERVICE_DESTROYED_UNEXPECTED,
+      BleRuntimeStopCause.PROMOTION_FAILED,
+      -> BleConnectionManagerStopReason.RUNTIME_STOPPED
+      BleRuntimeStopCause.PERMISSION_REVOKED -> BleConnectionManagerStopReason.PERMISSION_REVOKED
+      BleRuntimeStopCause.SHUTDOWN -> BleConnectionManagerStopReason.SHUTDOWN
+    }
 
   companion object {
     const val DEFAULT_PEER_PRUNE_INTERVAL_MS = 60_000L
