@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">MeshRescue</string>
+    <string name="ble_fgs_channel_name">Offline Emergency Mesh</string>
+    <string name="ble_fgs_channel_description">Keeps Bluetooth Low Energy emergency discovery and relay running when enabled.</string>
+    <string name="ble_fgs_title_sos">MeshRescue SOS Discovery Active</string>
+    <string name="ble_fgs_title_relay">MeshRescue Offline Relay Active</string>
+    <string name="ble_fgs_status_active">Scanning for nearby peers (%1$d discovered)</string>
+    <string name="ble_fgs_status_battery_saver">Battery saver throttling active (%1$d peers)</string>
+    <string name="ble_fgs_status_bt_paused">Bluetooth disabled — paused until re-enabled</string>
+    <string name="ble_fgs_action_stop">Stop</string>
 </resources>

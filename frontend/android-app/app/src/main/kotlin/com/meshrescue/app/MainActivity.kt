@@ -32,4 +32,12 @@ class MainActivity : ComponentActivity() {
       }
     }
   }
+
+  override fun onResume() {
+    super.onResume()
+    (applicationContext as? MeshRescueApplication)
+      ?.appContainer
+      ?.bleRuntimeController
+      ?.refreshSystemState()
+  }
 }
