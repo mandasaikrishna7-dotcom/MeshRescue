@@ -4,9 +4,13 @@ import java.util.ArrayDeque
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Type of asynchronous GATT operation serialized by [GattOperationQueue] or
@@ -190,6 +194,7 @@ class GattOperationQueue(
     suspend fun enqueue(
         callbackKey: GattCallbackKey,
         timeoutMs: Long = defaultTimeoutMs,
+        failClosedOnInFlightCancellation: Boolean = true,
         initiate: (operationId: Long) -> Boolean,
     ): GattOperationResult {
         require(timeoutMs > 0L) { "timeoutMs must be > 0, was $timeoutMs" }
@@ -232,6 +237,7 @@ class GattOperationQueue(
 
         var initiationReturnedTrue = false
         try {
+            currentCoroutineContext().ensureActive()
             synchronized(stateLock) {
                 if (queueState != GattQueueState.OPEN || entry.entryState != EntryState.PENDING_INITIATION) {
                     throw closeCause ?: GattQueueClosedException(
@@ -326,30 +332,47 @@ class GattOperationQueue(
                 return fastResult.getOrThrow()
             }
 
-            return coroutineScope {
-                val timeoutJob = launch {
-                    delay(entry.timeoutMs)
-                    onActiveTimeout(entry)
-                }
-                try {
-                    entry.completion.await()
-                } finally {
-                    timeoutJob.cancel()
+            val result = if (failClosedOnInFlightCancellation) {
+                awaitWithTimeout(entry)
+            } else {
+                // Keep NonCancellable scoped strictly to waiting for an already-accepted
+                // server notification so closing one client's session cannot trip
+                // FATAL_TEARDOWN_REQUIRED on the shared GattServerNotificationQueue while Android
+                // may still deliver onNotificationSent (bounded by entry.timeoutMs & queue.close).
+                withContext(NonCancellable) {
+                    awaitWithTimeout(entry)
                 }
             }
+            currentCoroutineContext().ensureActive()
+            return result
         } catch (ce: CancellationException) {
-            if (initiationReturnedTrue) {
+            if (initiationReturnedTrue && failClosedOnInFlightCancellation) {
                 failClosedIfActivePendingOrInFlight(
                     entry = entry,
                     reason = "Active GATT operation ${entry.operationId} (${entry.callbackKey}) " +
                         "cancelled while in flight; connection teardown required",
                 )
+            } else if (!initiationReturnedTrue) {
+                retireUninitiatedWaiterOnCancellation(entry)
             }
             throw ce
         } finally {
             retireCompletedOrFailedActiveAndAdvance(entry)
         }
     }
+
+    private suspend fun awaitWithTimeout(entry: QueuedOperation): GattOperationResult =
+        coroutineScope {
+            val timeoutJob = launch {
+                delay(entry.timeoutMs)
+                onActiveTimeout(entry)
+            }
+            try {
+                entry.completion.await()
+            } finally {
+                timeoutJob.cancel()
+            }
+        }
 
     /**
      * Enqueues a service discovery operation (`discoverServices`).
@@ -1001,6 +1024,7 @@ class GattServerNotificationQueue(
                 peerDeviceToken = deviceToken,
             ),
             timeoutMs = timeoutMs,
+            failClosedOnInFlightCancellation = false,
             initiate = initiate,
         )
     }
