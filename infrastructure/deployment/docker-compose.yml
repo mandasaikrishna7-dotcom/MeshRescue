@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: meshrescue-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-meshrescue}
+      POSTGRES_USER: ${POSTGRES_USER:-meshrescue}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - meshrescue_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-meshrescue} -d $${POSTGRES_DB:-meshrescue}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  rescue-api:
+    build:
+      context: ../../backend/rescue-api
+      dockerfile: Dockerfile
+    container_name: meshrescue-rescue-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      MESHRESCUE_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-meshrescue}
+      MESHRESCUE_DB_USERNAME: ${POSTGRES_USER:-meshrescue}
+      MESHRESCUE_DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      MESHRESCUE_JWT_SECRET: ${MESHRESCUE_JWT_SECRET:?MESHRESCUE_JWT_SECRET must be set (>= 32 bytes)}
+      MESHRESCUE_JWT_EXPIRATION_SECONDS: ${MESHRESCUE_JWT_EXPIRATION_SECONDS:-3600}
+      MESHRESCUE_JWT_ISSUER: ${MESHRESCUE_JWT_ISSUER:-meshrescue-rescue-api}
+      MESHRESCUE_BOOTSTRAP_ADMIN_EMAIL: ${MESHRESCUE_BOOTSTRAP_ADMIN_EMAIL:-}
+      MESHRESCUE_BOOTSTRAP_ADMIN_PASSWORD: ${MESHRESCUE_BOOTSTRAP_ADMIN_PASSWORD:-}
+      MESHRESCUE_CORS_ALLOWED_ORIGINS: ${MESHRESCUE_CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8080}:8080"
+
+volumes:
+  meshrescue_postgres_data:
+    name: meshrescue_postgres_data
