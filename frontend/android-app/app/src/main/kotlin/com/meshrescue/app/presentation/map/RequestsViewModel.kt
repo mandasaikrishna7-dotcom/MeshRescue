@@ -2,6 +2,7 @@ package com.meshrescue.app.presentation.map
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.meshrescue.app.domain.model.CitizenEmergencyTracking
 import com.meshrescue.app.domain.model.EmergencyCategory
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
@@ -26,6 +27,8 @@ enum class RequestsFilter(val label: String) {
 data class RequestsUiState(
   val selectedFilter: RequestsFilter = RequestsFilter.ALL,
   val requests: List<EmergencyRequest> = emptyList(),
+  val trackedItems: List<TrackedEmergencyItem> = emptyList(),
+  val trackingByRequestId: Map<String, CitizenEmergencyTracking> = emptyMap(),
   val totalSavedCount: Int = 0,
   val errorMessage: String? = null,
 )
@@ -45,12 +48,18 @@ class RequestsViewModel(
         emit(emptyList<EmergencyRequest>() to (throwable.message ?: "Failed to read local requests."))
       }
 
+  private val repositoryTracking =
+    emergencyRepository
+      .observeResponseTracking()
+      .catch { emit(emptyMap()) }
+
   val uiState: StateFlow<RequestsUiState> =
     combine(
       selectedFilter,
       repositoryRequests,
+      repositoryTracking,
       actionError,
-    ) { filter, requestsAndError, pendingActionError ->
+    ) { filter, requestsAndError, trackingMap, pendingActionError ->
       val (allRequests, loadError) = requestsAndError
       val filtered =
         when (filter) {
@@ -59,9 +68,20 @@ class RequestsViewModel(
           RequestsFilter.MEDICAL -> allRequests.filter { it.category == EmergencyCategory.MEDICAL }
           RequestsFilter.SUPPLIES -> allRequests.filter { it.category == EmergencyCategory.SUPPLIES }
         }
+      val trackedItems =
+        filtered.map { request ->
+          val tracking = trackingMap[request.id]
+          TrackedEmergencyItem(
+            request = request,
+            tracking = tracking,
+            presentation = buildCitizenTrackingPresentation(request, tracking),
+          )
+        }
       RequestsUiState(
         selectedFilter = filter,
         requests = filtered,
+        trackedItems = trackedItems,
+        trackingByRequestId = trackingMap,
         totalSavedCount = allRequests.size,
         errorMessage = pendingActionError ?: loadError,
       )

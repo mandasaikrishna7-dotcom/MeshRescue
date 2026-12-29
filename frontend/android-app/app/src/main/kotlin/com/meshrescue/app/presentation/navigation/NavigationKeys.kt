@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
 
 @Serializable data object RequestsRoute : NavKey
 
+@Serializable data class RequestDetailRoute(val requestId: String) : NavKey
+
 @Serializable data object VolunteerRoute : NavKey
 
 @Serializable data class SettingsRoute(val highlightNetworkSection: Boolean = false) : NavKey
@@ -31,7 +33,9 @@ fun NavKey.toTopLevelDestination(): TopLevelDestination =
   when (this) {
     is HomeRoute -> TopLevelDestination.HOME
     is EmergencyRoute -> TopLevelDestination.EMERGENCY
-    is RequestsRoute -> TopLevelDestination.REQUESTS
+    is RequestsRoute,
+    is RequestDetailRoute,
+    -> TopLevelDestination.REQUESTS
     is VolunteerRoute -> TopLevelDestination.VOLUNTEER
     is SettingsRoute -> TopLevelDestination.SETTINGS
     else -> TopLevelDestination.HOME

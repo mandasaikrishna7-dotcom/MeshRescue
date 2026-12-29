@@ -18,6 +18,7 @@ import com.meshrescue.app.presentation.components.BottomNavItem
 import com.meshrescue.app.presentation.components.MeshBottomNavigationBar
 import com.meshrescue.app.presentation.dashboard.DashboardRouteScreen
 import com.meshrescue.app.presentation.emergency.EmergencyRouteScreen
+import com.meshrescue.app.presentation.map.RequestDetailRouteScreen
 import com.meshrescue.app.presentation.map.RequestsRouteScreen
 import com.meshrescue.app.presentation.settings.SettingsRouteScreen
 import com.meshrescue.app.presentation.volunteer.VolunteerRouteScreen
@@ -110,6 +111,17 @@ fun MainNavigation(modifier: Modifier = Modifier) {
               onCreateEmergencyClick = {
                 MeshBackStackOps.openRoute(backStack, EmergencyRoute(isSosPreset = true))
               },
+              onOpenRequestDetail = { requestId ->
+                MeshBackStackOps.openRoute(backStack, RequestDetailRoute(requestId))
+              },
+            )
+          }
+
+          entry<RequestDetailRoute> { route ->
+            RequestDetailRouteScreen(
+              requestId = route.requestId,
+              emergencyRepository = appContainer.emergencyRepository,
+              onBackClick = { MeshBackStackOps.navigateBack(backStack) },
             )
           }
 

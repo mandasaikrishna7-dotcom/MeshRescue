@@ -50,7 +50,6 @@ import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.MeshTopAppBar
 import com.meshrescue.app.presentation.components.PlannedFeatureNoticeCard
 import com.meshrescue.app.presentation.components.StatusTone
-import com.meshrescue.app.presentation.components.toMeshDeliveryDisplay
 
 @Composable
 fun RequestsRouteScreen(
@@ -59,6 +58,7 @@ fun RequestsRouteScreen(
   onBackClick: () -> Unit,
   onCreateEmergencyClick: () -> Unit,
   modifier: Modifier = Modifier,
+  onOpenRequestDetail: (String) -> Unit = {},
   viewModel: RequestsViewModel = viewModel { RequestsViewModel(emergencyRepository) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -76,6 +76,7 @@ fun RequestsRouteScreen(
       onToggleResolved = viewModel::onToggleResolved,
       onDeleteRequest = viewModel::onDeleteRequest,
       onDismissError = viewModel::dismissError,
+      onOpenRequestDetail = onOpenRequestDetail,
     )
   }
 }
@@ -90,6 +91,7 @@ internal fun RequestsScreen(
   onDeleteRequest: (String) -> Unit,
   onDismissError: () -> Unit,
   modifier: Modifier = Modifier,
+  onOpenRequestDetail: (String) -> Unit = {},
 ) {
   val colors = MeshTheme.colors
 
@@ -153,7 +155,21 @@ internal fun RequestsScreen(
 
     Spacer(modifier = Modifier.height(MeshSpacing.md))
 
-    if (uiState.requests.isEmpty()) {
+    val displayedItems =
+      if (uiState.trackedItems.isNotEmpty() || uiState.requests.isEmpty()) {
+        uiState.trackedItems
+      } else {
+        uiState.requests.map { req ->
+          val tracking = uiState.trackingByRequestId[req.id]
+          TrackedEmergencyItem(
+            request = req,
+            tracking = tracking,
+            presentation = buildCitizenTrackingPresentation(req, tracking),
+          )
+        }
+      }
+
+    if (displayedItems.isEmpty()) {
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(MeshRadius.md),
@@ -186,11 +202,12 @@ internal fun RequestsScreen(
       }
     } else {
       Column(verticalArrangement = Arrangement.spacedBy(MeshSpacing.md)) {
-        uiState.requests.forEach { request ->
+        displayedItems.forEach { item ->
           SavedRequestCard(
-            request = request,
-            onToggleResolved = { onToggleResolved(request) },
-            onDelete = { onDeleteRequest(request.id) },
+            item = item,
+            onOpenDetails = { onOpenRequestDetail(item.request.id) },
+            onToggleResolved = { onToggleResolved(item.request) },
+            onDelete = { onDeleteRequest(item.request.id) },
           )
         }
       }
@@ -294,24 +311,19 @@ private fun OfflineMapPlaceholderCard() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SavedRequestCard(
-  request: EmergencyRequest,
+  item: TrackedEmergencyItem,
+  onOpenDetails: () -> Unit,
   onToggleResolved: () -> Unit,
   onDelete: () -> Unit,
 ) {
+  val request = item.request
+  val presentation = item.presentation
   val colors = MeshTheme.colors
   val severityTone =
     when (request.severity) {
       EmergencySeverity.CRITICAL -> StatusTone.EMERGENCY
       EmergencySeverity.HIGH -> StatusTone.WARNING
       EmergencySeverity.MODERATE -> StatusTone.SAFE
-    }
-  val statusTone =
-    when (request.status) {
-      EmergencyStatus.RESOLVED -> StatusTone.SAFE
-      EmergencyStatus.CANCELLED -> StatusTone.MUTED
-      EmergencyStatus.IN_PROGRESS -> StatusTone.INFO
-      EmergencyStatus.ACKNOWLEDGED -> StatusTone.WARNING
-      EmergencyStatus.SAVED_LOCALLY -> StatusTone.MUTED
     }
 
   Card(
@@ -346,7 +358,6 @@ private fun SavedRequestCard(
         style = MaterialTheme.typography.bodySmall,
         color = colors.textSecondary,
       )
-      val deliveryDisplay = request.toMeshDeliveryDisplay()
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -356,8 +367,10 @@ private fun SavedRequestCard(
           horizontalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
           verticalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
         ) {
-          MeshStatusPill(text = request.status.label, tone = statusTone)
-          MeshStatusPill(text = deliveryDisplay.label, tone = deliveryDisplay.tone)
+          MeshStatusPill(text = presentation.statusBadgeText, tone = presentation.statusBadgeTone)
+          if (presentation.verifiedTracking != null) {
+            MeshStatusPill(text = "Verified Responder", tone = StatusTone.SAFE)
+          }
         }
         Text(
           text =
@@ -371,21 +384,40 @@ private fun SavedRequestCard(
         )
       }
 
+      if (presentation.isLocalCitizenRequest) {
+        CitizenDeliveryTimelineSection(
+          presentation = presentation,
+          compact = true,
+        )
+      } else {
+        Text(
+          text = presentation.explanation,
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.textSecondary,
+        )
+      }
+
       HorizontalDivider(color = colors.borderSubtle)
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.End,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        TextButton(onClick = onToggleResolved) {
-          Text(
-            text =
-              if (request.status == EmergencyStatus.RESOLVED) "Reopen" else "Mark Resolved",
-            color = colors.safeTeal,
-          )
+        TextButton(onClick = onOpenDetails) {
+          Text("View Tracking", color = colors.volunteerBlue)
         }
-        TextButton(onClick = onDelete) {
-          Text("Delete", color = colors.emergencyRed)
+        Row {
+          TextButton(onClick = onToggleResolved) {
+            Text(
+              text =
+                if (request.status == EmergencyStatus.RESOLVED) "Reopen" else "Mark Resolved",
+              color = colors.safeTeal,
+            )
+          }
+          TextButton(onClick = onDelete) {
+            Text("Delete", color = colors.emergencyRed)
+          }
         }
       }
     }
