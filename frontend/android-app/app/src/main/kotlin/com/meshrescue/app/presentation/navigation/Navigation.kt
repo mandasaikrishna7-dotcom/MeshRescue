@@ -116,6 +116,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
           entry<VolunteerRoute> {
             VolunteerRouteScreen(
               sessionRepository = appContainer.sessionStateRepository,
+              missionCoordinator = appContainer.volunteerMissionCoordinator,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },
             )

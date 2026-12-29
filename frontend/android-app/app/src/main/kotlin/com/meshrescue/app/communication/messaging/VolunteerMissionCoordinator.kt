@@ -57,6 +57,9 @@ class VolunteerMissionCoordinator(
 ) {
   private class ConcurrentClaimAbortException : RuntimeException()
 
+  suspend fun evaluateResponderAuthority(): ResponderAuthorityEvaluation =
+    authorityValidator.evaluate(messageSigner)
+
   /**
    * Observes unclaimed, non-resolved/non-cancelled emergencies available for volunteer response,
    * ordered by severity (`CRITICAL` first) then newest first.
