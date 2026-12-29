@@ -93,3 +93,9 @@ data class AckPersistenceOutcome(
   val ackTupleInserted: Boolean,
   val targetMismatchReason: String? = null,
 )
+
+data class StatusUpdatePersistenceOutcome(
+  val messageInserted: Boolean,
+  val trackingUpdated: Boolean,
+  val rejectionReason: String? = null,
+)

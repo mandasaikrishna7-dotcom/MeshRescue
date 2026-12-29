@@ -20,6 +20,7 @@ object CanonicalMessageCodec {
   private val HOP_TAG = "MESHRESCUE_V1_HOP".toByteArray(Charsets.US_ASCII)
   private val PAYLOAD_EMERGENCY_TAG = "MR_PAY_EMG_V1".toByteArray(Charsets.US_ASCII)
   private val PAYLOAD_ACK_TAG = "MR_PAY_ACK_V1".toByteArray(Charsets.US_ASCII)
+  private val PAYLOAD_STATUS_UPDATE_TAG = "MR_PAY_STS_V1".toByteArray(Charsets.US_ASCII)
 
   const val MAX_ENVELOPE_BYTES = 65_536
   const val MAX_BLE_ENVELOPE_BYTES = 4_096
@@ -290,6 +291,56 @@ object CanonicalMessageCodec {
         targetOriginDeviceId = targetOriginDeviceId,
         ackType = ackType,
         ackCreatedAtEpochMs = ackCreatedAtEpochMs,
+      )
+    }
+  }
+
+  fun encodeStatusUpdatePayload(update: StatusUpdatePayload): ByteArray {
+    require(update.targetOriginDeviceId.isNotBlank()) {
+      "targetOriginDeviceId must not be blank"
+    }
+    require(
+      update.status == EmergencyStatus.ACKNOWLEDGED ||
+        update.status == EmergencyStatus.IN_PROGRESS ||
+        update.status == EmergencyStatus.RESOLVED,
+    ) {
+      "Unsupported responder status update state: ${update.status}"
+    }
+    val baos = ByteArrayOutputStream()
+    DataOutputStream(baos).use { out ->
+      out.write(PAYLOAD_STATUS_UPDATE_TAG)
+      out.write(UuidV7Generator.toBytes(update.correlationRequestId))
+      out.write(UuidV7Generator.toBytes(update.targetOriginMessageId))
+      writeSizedString(out, update.targetOriginDeviceId, MAX_DEVICE_ID_BYTES)
+      out.writeByte(update.status.ordinal)
+      out.writeLong(update.updatedAtEpochMs)
+    }
+    return baos.toByteArray()
+  }
+
+  fun decodeStatusUpdatePayload(bytes: ByteArray): StatusUpdatePayload {
+    require(bytes.isNotEmpty() && bytes.size <= MAX_PAYLOAD_BYTES) {
+      "Status update payload out of bounds: ${bytes.size}"
+    }
+    DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+      val tag = ByteArray(PAYLOAD_STATUS_UPDATE_TAG.size)
+      input.readFully(tag)
+      require(tag.contentEquals(PAYLOAD_STATUS_UPDATE_TAG)) { "Invalid status update payload tag" }
+
+      val correlationRequestId = readUuid(input)
+      val targetOriginMessageId = readUuid(input)
+      val targetOriginDeviceId = readSizedString(input, MAX_DEVICE_ID_BYTES)
+      require(targetOriginDeviceId.isNotBlank()) { "targetOriginDeviceId must not be blank" }
+      val status = readEnum(input.readUnsignedByte(), EmergencyStatus.entries, "Status")
+      val updatedAtEpochMs = input.readLong()
+      require(input.available() == 0) { "Trailing bytes in status update payload" }
+
+      return StatusUpdatePayload(
+        correlationRequestId = correlationRequestId,
+        targetOriginMessageId = targetOriginMessageId,
+        targetOriginDeviceId = targetOriginDeviceId,
+        status = status,
+        updatedAtEpochMs = updatedAtEpochMs,
       )
     }
   }

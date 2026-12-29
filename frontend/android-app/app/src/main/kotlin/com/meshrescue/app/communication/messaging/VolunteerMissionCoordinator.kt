@@ -225,6 +225,24 @@ class VolunteerMissionCoordinator(
             val statusId = uuidGenerator.nextId()
             val statusPriority = statusUpdatePriority(existingEmergency.severity)
             val statusTtl = ttlForPriority(statusPriority)
+            val statusPayloadBytes =
+              if (ResponderAuthorityValidator.isValidTargetOriginMetadata(
+                  originMessageId = existingEmergency.originMessageId,
+                  originDeviceId = existingEmergency.originDeviceId,
+                )
+              ) {
+                CanonicalMessageCodec.encodeStatusUpdatePayload(
+                  StatusUpdatePayload(
+                    correlationRequestId = existingEmergency.id,
+                    targetOriginMessageId = existingEmergency.originMessageId,
+                    targetOriginDeviceId = existingEmergency.originDeviceId,
+                    status = updatedEmergency.status,
+                    updatedAtEpochMs = nowWall,
+                  ),
+                )
+              } else {
+                CanonicalMessageCodec.encodeEmergencyPayload(updatedEmergency)
+              }
             val statusEnvelope =
               securityProcessor.createSignedEnvelope(
                 messageId = statusId,
@@ -237,7 +255,7 @@ class VolunteerMissionCoordinator(
                 initialTtlSeconds = statusTtl,
                 maxHops = maxHopsForPriority(statusPriority),
                 sequenceNumber = nextSequence,
-                payloadBytes = CanonicalMessageCodec.encodeEmergencyPayload(updatedEmergency),
+                payloadBytes = statusPayloadBytes,
                 signer = messageSigner,
               )
             statusUpdateMessageId = statusId
@@ -511,6 +529,24 @@ class VolunteerMissionCoordinator(
         val statusId = uuidGenerator.nextId()
         val statusPriority = statusUpdatePriority(existingEmergency.severity)
         val statusTtl = ttlForPriority(statusPriority)
+        val statusPayloadBytes =
+          if (ResponderAuthorityValidator.isValidTargetOriginMetadata(
+              originMessageId = existingEmergency.originMessageId,
+              originDeviceId = existingEmergency.originDeviceId,
+            )
+          ) {
+            CanonicalMessageCodec.encodeStatusUpdatePayload(
+              StatusUpdatePayload(
+                correlationRequestId = existingEmergency.id,
+                targetOriginMessageId = existingEmergency.originMessageId,
+                targetOriginDeviceId = existingEmergency.originDeviceId,
+                status = updatedEmergency.status,
+                updatedAtEpochMs = nowWall,
+              ),
+            )
+          } else {
+            CanonicalMessageCodec.encodeEmergencyPayload(updatedEmergency)
+          }
         val statusEnvelope =
           securityProcessor.createSignedEnvelope(
             messageId = statusId,
@@ -523,7 +559,7 @@ class VolunteerMissionCoordinator(
             initialTtlSeconds = statusTtl,
             maxHops = maxHopsForPriority(statusPriority),
             sequenceNumber = nextSequence,
-            payloadBytes = CanonicalMessageCodec.encodeEmergencyPayload(updatedEmergency),
+            payloadBytes = statusPayloadBytes,
             signer = messageSigner,
           )
         statusUpdateMessageId = statusId

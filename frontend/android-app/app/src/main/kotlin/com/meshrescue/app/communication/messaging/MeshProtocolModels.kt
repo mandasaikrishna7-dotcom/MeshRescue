@@ -57,6 +57,14 @@ data class DeliveryAckPayload(
   val ackCreatedAtEpochMs: Long,
 )
 
+data class StatusUpdatePayload(
+  val correlationRequestId: String,
+  val targetOriginMessageId: String,
+  val targetOriginDeviceId: String,
+  val status: EmergencyStatus,
+  val updatedAtEpochMs: Long,
+)
+
 data class OriginSignedPacket(
   val protocolVersion: Int = PROTOCOL_VERSION_1,
   val messageId: String,

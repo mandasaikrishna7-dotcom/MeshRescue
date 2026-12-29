@@ -104,6 +104,7 @@ class AppContainer(context: Context) {
       messageSigner = messageSigner,
       securityProcessor = envelopeSecurityProcessor,
       roleProvider = { sessionStateRepository.selectedRole.value },
+      responderTrackingDao = database.responderTrackingDao(),
     )
   }
 
@@ -115,6 +116,7 @@ class AppContainer(context: Context) {
       deliveryAckDao = database.deliveryAckDao(),
       peerRelayDao = database.peerRelayDao(),
       transactionRunner = transactionRunner,
+      responderTrackingDao = database.responderTrackingDao(),
     )
   }
 

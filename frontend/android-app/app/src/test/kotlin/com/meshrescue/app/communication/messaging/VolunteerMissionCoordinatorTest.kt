@@ -5,6 +5,7 @@ import com.meshrescue.app.data.local.dao.DeliveryAckDao
 import com.meshrescue.app.data.local.dao.EmergencyDao
 import com.meshrescue.app.data.local.dao.MeshOutboxDao
 import com.meshrescue.app.data.local.dao.PeerRelayDao
+import com.meshrescue.app.data.local.dao.ResponderTrackingDao
 import com.meshrescue.app.data.local.dao.SeenMessageDao
 import com.meshrescue.app.data.local.dao.VolunteerMissionDao
 import com.meshrescue.app.data.local.database.DatabaseTransactionRunner
@@ -12,6 +13,7 @@ import com.meshrescue.app.data.local.entity.DeliveryAckEntity
 import com.meshrescue.app.data.local.entity.EmergencyEntity
 import com.meshrescue.app.data.local.entity.MeshOutboxEntity
 import com.meshrescue.app.data.local.entity.PeerRelayEntity
+import com.meshrescue.app.data.local.entity.ResponderTrackingEntity
 import com.meshrescue.app.data.local.entity.SeenMessageEntity
 import com.meshrescue.app.data.local.entity.VolunteerMissionEntity
 import com.meshrescue.app.data.local.entity.toDomain
@@ -26,6 +28,7 @@ import com.meshrescue.app.domain.model.InboundTrustState
 import com.meshrescue.app.domain.model.MeshDeliveryState
 import com.meshrescue.app.domain.model.MissionActionResult
 import com.meshrescue.app.domain.model.ResponderAckStatus
+import com.meshrescue.app.domain.model.ResponderResponseStatus
 import com.meshrescue.app.domain.model.UserRole
 import com.meshrescue.app.domain.model.VolunteerMissionStatus
 import java.security.GeneralSecurityException
@@ -59,10 +62,12 @@ class VolunteerMissionCoordinatorTest {
     val seen = linkedMapOf<String, SeenMessageEntity>()
     val acks = linkedMapOf<String, DeliveryAckEntity>()
     val relays = linkedSetOf<Pair<String, String>>()
+    val tracking = linkedMapOf<String, ResponderTrackingEntity>()
 
     val emergencyFlow = MutableStateFlow<Map<String, EmergencyEntity>>(emptyMap())
     val missionFlow = MutableStateFlow<Map<String, VolunteerMissionEntity>>(emptyMap())
     val outboxFlow = MutableStateFlow<List<MeshOutboxEntity>>(emptyList())
+    val trackingFlow = MutableStateFlow<Map<String, ResponderTrackingEntity>>(emptyMap())
 
     val failOnOutboxMessageType = AtomicInteger(-1) // -1=never, else ordinal of MessageType
     val failMissionInsertRace = AtomicBoolean(false)
@@ -77,6 +82,7 @@ class VolunteerMissionCoordinatorTest {
           val sSnap = seen.toMap()
           val aSnap = acks.toMap()
           val rSnap = relays.toSet()
+          val tSnap = tracking.toMap()
           return try {
             block()
           } catch (t: Throwable) {
@@ -86,9 +92,11 @@ class VolunteerMissionCoordinatorTest {
             seen.clear(); seen.putAll(sSnap)
             acks.clear(); acks.putAll(aSnap)
             relays.clear(); relays.addAll(rSnap)
+            tracking.clear(); tracking.putAll(tSnap)
             emergencyFlow.value = emergencies.toMap()
             missionFlow.value = missions.toMap()
             outboxFlow.value = outbox.values.toList()
+            trackingFlow.value = tracking.toMap()
             throw t
           }
         }
@@ -246,6 +254,23 @@ class VolunteerMissionCoordinatorTest {
 
         override suspend fun getRelayedPeerIds(messageId: String) = emptyList<String>()
       }
+
+    val responderTrackingDao =
+      object : ResponderTrackingDao {
+        override fun observeAll(): Flow<List<ResponderTrackingEntity>> =
+          trackingFlow.map { m -> m.values.sortedByDescending { it.receivedAtEpochMs } }
+
+        override fun observeByEmergencyId(emergencyRequestId: String): Flow<ResponderTrackingEntity?> =
+          trackingFlow.map { m -> m[emergencyRequestId] }
+
+        override suspend fun getByEmergencyId(emergencyRequestId: String): ResponderTrackingEntity? =
+          tracking[emergencyRequestId]
+
+        override suspend fun upsert(entity: ResponderTrackingEntity) {
+          tracking[entity.emergencyRequestId] = entity
+          trackingFlow.value = tracking.toMap()
+        }
+      }
   }
 
   private fun insertRemoteEmergency(
@@ -299,6 +324,7 @@ class VolunteerMissionCoordinatorTest {
         messageSigner = citizenSigner,
         elapsedRealtimeProvider = { 5_000L },
         ioDispatcher = dispatcher,
+        responderTrackingDao = citizenDb.responderTrackingDao,
       )
     val citizenQueueRepo =
       RoomMeshQueueRepository(
@@ -309,6 +335,7 @@ class VolunteerMissionCoordinatorTest {
         peerRelayDao = citizenDb.peerRelayDao,
         transactionRunner = citizenDb.txRunner,
         ioDispatcher = dispatcher,
+        responderTrackingDao = citizenDb.responderTrackingDao,
       )
     val citizenRouter =
       MeshRouter(
@@ -461,6 +488,10 @@ class VolunteerMissionCoordinatorTest {
     assertEquals(MeshDeliveryState.CONFIRMED_BY_RESPONDER, citizenUpdated.meshDeliveryState)
     assertEquals(EmergencyStatus.RESOLVED, citizenUpdated.status)
     assertEquals(InboundTrustState.LOCAL_ORIGIN, citizenUpdated.inboundTrustState)
+    assertEquals(
+      ResponderResponseStatus.RESOLVED,
+      citizenRepo.getResponseTrackingForRequest(reqId)?.responseStatus,
+    )
   }
 
   @Test

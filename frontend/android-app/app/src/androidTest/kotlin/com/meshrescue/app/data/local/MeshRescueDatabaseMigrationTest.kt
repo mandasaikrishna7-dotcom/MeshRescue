@@ -189,9 +189,74 @@ class MeshRescueDatabaseMigrationTest {
     migratedDb.close()
   }
 
+  @Test
+  fun migrate4To5_preservesExistingDataAndCreatesResponderTracking() {
+    helper.createDatabase(TEST_DB_NAME_V4_V5, 4).apply {
+      execSQL(
+        """
+        INSERT INTO emergency_requests (
+          id, category, severity, affected_people, location_note, details, status,
+          created_at_epoch_ms, updated_at_epoch_ms, origin_device_id, origin_message_id,
+          inbound_trust_state, mesh_delivery_state, hop_count, sync_sequence
+        ) VALUES (
+          'req-v4', 'MEDICAL', 'CRITICAL', 2, 'North Dock', 'Need responder', 'SAVED_LOCALLY',
+          4000, 4000, 'citizen-dev', '019404a0-0000-7000-8000-000000000002',
+          'LOCAL_ORIGIN', 'QUEUED_FOR_RELAY', 0, 1
+        )
+        """.trimIndent(),
+      )
+      close()
+    }
+
+    val migratedDb =
+      helper.runMigrationsAndValidate(
+        TEST_DB_NAME_V4_V5,
+        5,
+        true,
+        MeshRescueDatabase.MIGRATION_4_5,
+      )
+
+    migratedDb.query(
+      "SELECT id, origin_device_id, origin_message_id FROM emergency_requests WHERE id = 'req-v4'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("req-v4", cursor.getString(0))
+      assertEquals("citizen-dev", cursor.getString(1))
+      assertEquals("019404a0-0000-7000-8000-000000000002", cursor.getString(2))
+    }
+
+    migratedDb.execSQL(
+      """
+      INSERT INTO emergency_response_tracking (
+        emergency_request_id, responder_device_id, verified_authority_state,
+        response_status, received_at_epoch_ms, status_update_message_id,
+        sequence_number, status_updated_at_epoch_ms
+      ) VALUES (
+        'req-v4', 'volunteer-dev', 'MESH_RECEIVED_VERIFIED_RESPONDER',
+        'ACKNOWLEDGED', 4500, 'status-v5-1', 2, 4400
+      )
+      """.trimIndent(),
+    )
+    migratedDb.query(
+      "SELECT responder_device_id, verified_authority_state, response_status, received_at_epoch_ms, status_update_message_id FROM emergency_response_tracking WHERE emergency_request_id = 'req-v4'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("volunteer-dev", cursor.getString(0))
+      assertEquals("MESH_RECEIVED_VERIFIED_RESPONDER", cursor.getString(1))
+      assertEquals("ACKNOWLEDGED", cursor.getString(2))
+      assertEquals(4500L, cursor.getLong(3))
+      assertEquals("status-v5-1", cursor.getString(4))
+    }
+
+    migratedDb.close()
+  }
+
   companion object {
     private const val TEST_DB_NAME = "meshrescue-migration-test.db"
     private const val TEST_DB_NAME_V2_V3 = "meshrescue-migration-v2-v3-test.db"
     private const val TEST_DB_NAME_V3_V4 = "meshrescue-migration-v3-v4-test.db"
+    private const val TEST_DB_NAME_V4_V5 = "meshrescue-migration-v4-v5-test.db"
   }
 }

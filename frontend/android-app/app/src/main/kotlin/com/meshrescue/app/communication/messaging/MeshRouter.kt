@@ -180,9 +180,10 @@ class MeshRouter(
     return when (origin.messageType) {
       MessageType.DELIVERY_ACK ->
         handleIncomingAck(envelope, seenRecord, clampedRemainingTtl, nowWall, nowElapsed)
+      MessageType.REQUEST_STATUS_UPDATE ->
+        handleIncomingStatusUpdate(envelope, seenRecord, clampedRemainingTtl, nowWall, nowElapsed)
       MessageType.SOS_ALERT,
       MessageType.EMERGENCY_REQUEST,
-      MessageType.REQUEST_STATUS_UPDATE,
       -> handleIncomingEmergency(envelope, seenRecord, clampedRemainingTtl, nowWall, nowElapsed)
     }
   }
@@ -433,13 +434,17 @@ class MeshRouter(
     val authority = authorityVerifier.evaluateAuthority(origin)
     when (ackPayload.ackType) {
       AckType.RESPONDER_RECEIVED ->
-        if (AuthorityCapability.RESPONDER_RECEIPT !in authority.capabilities) {
+        if (authority.trustState != InboundTrustState.MESH_RECEIVED_VERIFIED_RESPONDER ||
+          AuthorityCapability.RESPONDER_RECEIPT !in authority.capabilities
+        ) {
           return IncomingMessageOutcome.RejectedInvalid(
             "Responder receipt capability required for ${ackPayload.ackType}",
           )
         }
       AckType.GATEWAY_SYNCED ->
-        if (AuthorityCapability.GATEWAY_SYNC !in authority.capabilities) {
+        if (authority.trustState != InboundTrustState.MESH_RECEIVED_VERIFIED_RESPONDER ||
+          AuthorityCapability.GATEWAY_SYNC !in authority.capabilities
+        ) {
           return IncomingMessageOutcome.RejectedInvalid(
             "Gateway synchronization capability required for ${ackPayload.ackType}",
           )
@@ -505,6 +510,89 @@ class MeshRouter(
     } else {
       IncomingMessageOutcome.RejectedInvalid(
         result.exceptionOrNull()?.message ?: "Failed to record ACK",
+      )
+    }
+  }
+
+  private suspend fun handleIncomingStatusUpdate(
+    envelope: MeshEnvelope,
+    seenRecord: SeenMessageRecord,
+    clampedRemainingTtl: Long,
+    nowWall: Long,
+    nowElapsed: Long,
+  ): IncomingMessageOutcome {
+    val origin = envelope.originPacket
+
+    // Never trust senderRole alone; require cryptographic agency responder verification + RESPONDER_RECEIPT.
+    val authority = authorityVerifier.evaluateAuthority(origin)
+    if (authority.trustState != InboundTrustState.MESH_RECEIVED_VERIFIED_RESPONDER ||
+      AuthorityCapability.RESPONDER_RECEIPT !in authority.capabilities
+    ) {
+      return IncomingMessageOutcome.RejectedInvalid(
+        "Verified responder authority with RESPONDER_RECEIPT capability required for status update",
+      )
+    }
+
+    val statusPayload =
+      try {
+        CanonicalMessageCodec.decodeStatusUpdatePayload(origin.payloadBytes)
+      } catch (e: Exception) {
+        return IncomingMessageOutcome.RejectedInvalid("Malformed status update payload: ${e.message}")
+      }
+
+    if (statusPayload.correlationRequestId != origin.correlationRequestId) {
+      return IncomingMessageOutcome.RejectedInvalid(
+        "Status update correlationRequestId does not match origin envelope",
+      )
+    }
+
+    if (origin.sequenceNumber <= 0L) {
+      return IncomingMessageOutcome.RejectedInvalid(
+        "Status update sequenceNumber must be positive",
+      )
+    }
+
+    val isForThisDevice = statusPayload.targetOriginDeviceId == signer.deviceId
+    val forwardRecord =
+      if (isForThisDevice) {
+        null
+      } else {
+        buildForwardRecordIfEligible(envelope, clampedRemainingTtl, nowWall, nowElapsed)
+      }
+
+    val result =
+      queueRepository.recordStatusUpdate(
+        updateId = origin.messageId,
+        statusUpdate = statusPayload,
+        responderDeviceId = origin.originDeviceId,
+        authorityTrustState = authority.trustState,
+        sequenceNumber = origin.sequenceNumber,
+        localDeviceId = signer.deviceId,
+        seenRecord = seenRecord,
+        forwardRecord = forwardRecord,
+        receivedAtEpochMs = nowWall,
+      )
+
+    return if (result.isSuccess) {
+      val outcome = result.getOrNull()
+      when {
+        outcome?.rejectionReason != null ->
+          IncomingMessageOutcome.RejectedInvalid(outcome.rejectionReason)
+        outcome != null && outcome.messageInserted -> {
+          rememberSeen(origin.messageId, nowWall)
+          IncomingMessageOutcome.Accepted(
+            messageId = origin.messageId,
+            forwardedForRelay = !isForThisDevice && forwardRecord != null,
+          )
+        }
+        else -> {
+          rememberSeen(origin.messageId, nowWall)
+          IncomingMessageOutcome.RejectedDuplicate(origin.messageId)
+        }
+      }
+    } else {
+      IncomingMessageOutcome.RejectedInvalid(
+        result.exceptionOrNull()?.message ?: "Failed to record status update",
       )
     }
   }

@@ -10,6 +10,7 @@ import com.meshrescue.app.data.local.dao.DeliveryAckDao
 import com.meshrescue.app.data.local.dao.EmergencyDao
 import com.meshrescue.app.data.local.dao.MeshOutboxDao
 import com.meshrescue.app.data.local.dao.PeerRelayDao
+import com.meshrescue.app.data.local.dao.ResponderTrackingDao
 import com.meshrescue.app.data.local.dao.SeenMessageDao
 import com.meshrescue.app.data.local.dao.VolunteerMissionDao
 import com.meshrescue.app.data.local.dao.VolunteerProfileDao
@@ -17,6 +18,7 @@ import com.meshrescue.app.data.local.entity.DeliveryAckEntity
 import com.meshrescue.app.data.local.entity.EmergencyEntity
 import com.meshrescue.app.data.local.entity.MeshOutboxEntity
 import com.meshrescue.app.data.local.entity.PeerRelayEntity
+import com.meshrescue.app.data.local.entity.ResponderTrackingEntity
 import com.meshrescue.app.data.local.entity.SeenMessageEntity
 import com.meshrescue.app.data.local.entity.VolunteerMissionEntity
 import com.meshrescue.app.data.local.entity.VolunteerProfileEntity
@@ -30,8 +32,9 @@ import com.meshrescue.app.data.local.entity.VolunteerProfileEntity
     PeerRelayEntity::class,
     VolunteerProfileEntity::class,
     VolunteerMissionEntity::class,
+    ResponderTrackingEntity::class,
   ],
-  version = 4,
+  version = 5,
   exportSchema = true,
 )
 abstract class MeshRescueDatabase : RoomDatabase() {
@@ -48,6 +51,8 @@ abstract class MeshRescueDatabase : RoomDatabase() {
   abstract fun volunteerProfileDao(): VolunteerProfileDao
 
   abstract fun volunteerMissionDao(): VolunteerMissionDao
+
+  abstract fun responderTrackingDao(): ResponderTrackingDao
 
   companion object {
     const val DATABASE_NAME = "meshrescue.db"
@@ -205,6 +210,36 @@ abstract class MeshRescueDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `emergency_response_tracking` (
+              `emergency_request_id` TEXT NOT NULL,
+              `responder_device_id` TEXT NOT NULL,
+              `verified_authority_state` TEXT NOT NULL,
+              `response_status` TEXT NOT NULL,
+              `received_at_epoch_ms` INTEGER NOT NULL,
+              `status_update_message_id` TEXT NOT NULL,
+              `sequence_number` INTEGER NOT NULL,
+              `status_updated_at_epoch_ms` INTEGER NOT NULL,
+              PRIMARY KEY(`emergency_request_id`)
+            )
+            """.trimIndent(),
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_emergency_response_tracking_responder_device_id` ON `emergency_response_tracking` (`responder_device_id`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_emergency_response_tracking_status_update_message_id` ON `emergency_response_tracking` (`status_update_message_id`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_emergency_response_tracking_response_status` ON `emergency_response_tracking` (`response_status`)",
+          )
+        }
+      }
+
     @Volatile
     private var instance: MeshRescueDatabase? = null
 
@@ -217,7 +252,7 @@ abstract class MeshRescueDatabase : RoomDatabase() {
                 context.applicationContext,
                 MeshRescueDatabase::class.java,
                 DATABASE_NAME,
-              ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+              ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
               .build()
               .also { created -> instance = created }
         }

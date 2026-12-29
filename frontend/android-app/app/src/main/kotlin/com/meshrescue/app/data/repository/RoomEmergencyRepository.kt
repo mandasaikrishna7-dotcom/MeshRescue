@@ -12,10 +12,12 @@ import com.meshrescue.app.communication.messaging.SeenMessageRecord
 import com.meshrescue.app.core.common.UuidV7Generator
 import com.meshrescue.app.data.local.dao.EmergencyDao
 import com.meshrescue.app.data.local.dao.MeshOutboxDao
+import com.meshrescue.app.data.local.dao.ResponderTrackingDao
 import com.meshrescue.app.data.local.dao.SeenMessageDao
 import com.meshrescue.app.data.local.database.DatabaseTransactionRunner
 import com.meshrescue.app.data.local.entity.toDomain
 import com.meshrescue.app.data.local.entity.toEntity
+import com.meshrescue.app.domain.model.CitizenEmergencyTracking
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
 import com.meshrescue.app.domain.model.InboundTrustState
@@ -41,6 +43,7 @@ class RoomEmergencyRepository(
   private val elapsedRealtimeProvider: () -> Long = SystemClock::elapsedRealtime,
   private val roleProvider: () -> UserRole = { UserRole.CITIZEN },
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+  private val responderTrackingDao: ResponderTrackingDao? = null,
 ) : EmergencyRepository {
 
   override fun observeAllRequests(): Flow<List<EmergencyRequest>> =
@@ -48,6 +51,25 @@ class RoomEmergencyRepository(
       .observeAll()
       .map { entities -> entities.map { it.toDomain() } }
       .flowOn(ioDispatcher)
+
+  override fun observeResponseTracking(): Flow<Map<String, CitizenEmergencyTracking>> =
+    responderTrackingDao
+      ?.observeAll()
+      ?.map { entities -> entities.associate { it.emergencyRequestId to it.toDomain() } }
+      ?.flowOn(ioDispatcher)
+      ?: super.observeResponseTracking()
+
+  override fun observeResponseTrackingForRequest(emergencyRequestId: String): Flow<CitizenEmergencyTracking?> =
+    responderTrackingDao
+      ?.observeByEmergencyId(emergencyRequestId)
+      ?.map { entity -> entity?.toDomain() }
+      ?.flowOn(ioDispatcher)
+      ?: super.observeResponseTrackingForRequest(emergencyRequestId)
+
+  override suspend fun getResponseTrackingForRequest(emergencyRequestId: String): CitizenEmergencyTracking? =
+    withContext(ioDispatcher) {
+      responderTrackingDao?.getByEmergencyId(emergencyRequestId)?.toDomain()
+    }
 
   override suspend fun getRequestById(id: String): EmergencyRequest? =
     withContext(ioDispatcher) {
