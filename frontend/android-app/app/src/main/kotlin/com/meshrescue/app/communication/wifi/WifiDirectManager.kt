@@ -444,7 +444,14 @@ class WifiDirectManager(
   private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
   private val shouldDeferForInternetBackhaul: () -> Boolean = { false },
   private val autoConnectDiscoveredPeers: Boolean = false,
-  private val hasPendingMessagesToSync: suspend () -> Boolean = { meshRouter.getNextOutboundBatch(1).isNotEmpty() },
+  private val retryCountsProvider: suspend () -> Map<String, Int> = { emptyMap() },
+  private val maxMessageRetryCount: Int = WifiDirectConstants.MAX_TRANSFER_RETRIES_PER_MESSAGE,
+  private val hasPendingMessagesToSync: suspend () -> Boolean = {
+    val counts = runCatching { retryCountsProvider() }.getOrDefault(emptyMap())
+    meshRouter.getNextOutboundBatch(WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE).any { env ->
+      (counts[env.originPacket.messageId] ?: 0) < maxMessageRetryCount
+    }
+  },
   private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
   private val serverPort: Int = WifiDirectConstants.DEFAULT_SERVER_PORT,
   private val maxConcurrentGoClients: Int = WifiDirectConstants.MAX_CONCURRENT_GO_CLIENTS,
@@ -471,6 +478,7 @@ class WifiDirectManager(
       identitySigner = identitySigner,
       meshRouter = meshRouter,
       isMessageAlreadyKnown = isMessageAlreadyKnown,
+      retryCountsProvider = retryCountsProvider,
     )
 
   private val stateLock = Any()

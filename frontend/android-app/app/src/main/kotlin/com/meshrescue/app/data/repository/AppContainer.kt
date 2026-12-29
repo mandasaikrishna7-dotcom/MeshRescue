@@ -252,6 +252,9 @@ class AppContainer(context: Context) {
       backend = AndroidWifiDirectBackend(appContext, wifiDirectPermissionChecker),
       coroutineScope = wifiRuntimeScope,
       autoConnectDiscoveredPeers = true,
+      retryCountsProvider = {
+        meshQueueRepository.getAllActiveMessages().associate { it.messageId to it.retryCount }
+      },
     )
   }
 }

@@ -484,14 +484,17 @@ class WifiDirectPermissionAndSocketTest {
                 )
                 assertTrue(MessageDigest.isEqual(th, clientConfirm))
 
-                // Inventory: read client summary, send server offering offeredId.
+                // Inventory: read client summary page, send server offering offeredId.
                 cipher.decryptFrame(
                   WifiDirectFrameType.INVENTORY,
                   WifiDirectFrameCodec.readFrame(sock.inputStream).payloadBytes,
                 )
                 val invSummary = ByteArrayOutputStream().apply {
                   DataOutputStream(this).use { d ->
-                    d.writeInt(1)
+                    d.writeByte(0x10) // INV_SUBTYPE_SUMMARY_PAGE
+                    d.writeInt(0) // pageIndex
+                    d.writeByte(0) // hasMorePages = false
+                    d.writeInt(1) // count
                     d.write(UuidV7Generator.toBytes(offeredId))
                   }
                 }.toByteArray()
@@ -500,16 +503,42 @@ class WifiDirectPermissionAndSocketTest {
                   WifiDirectFrameType.INVENTORY,
                   cipher.encryptFrame(WifiDirectFrameType.INVENTORY, invSummary),
                 )
-                // Client wants offeredId; server asks for 0.
+                // Phase B1: Server sends WANT_BATCH(0, []) for Client->Server outbound loop, reads BATCH_PLAN(0, []).
+                val emptyWant = ByteArrayOutputStream().apply {
+                  DataOutputStream(this).use { d ->
+                    d.writeByte(0x11) // INV_SUBTYPE_WANT_BATCH
+                    d.writeInt(0)
+                    d.writeInt(0)
+                  }
+                }.toByteArray()
+                WifiDirectFrameCodec.writeFrame(
+                  sock.outputStream,
+                  WifiDirectFrameType.INVENTORY,
+                  cipher.encryptFrame(WifiDirectFrameType.INVENTORY, emptyWant),
+                )
                 cipher.decryptFrame(
                   WifiDirectFrameType.INVENTORY,
                   WifiDirectFrameCodec.readFrame(sock.inputStream).payloadBytes,
                 )
-                val emptyWants = ByteArrayOutputStream().apply { DataOutputStream(this).use { it.writeInt(0) } }.toByteArray()
+                // Phase 2: Client requests offeredId via WANT_BATCH(0, [offeredId]), Server replies BATCH_PLAN(0, [offeredId]).
+                cipher.decryptFrame(
+                  WifiDirectFrameType.INVENTORY,
+                  WifiDirectFrameCodec.readFrame(sock.inputStream).payloadBytes,
+                )
+                val acceptPlan = ByteArrayOutputStream().apply {
+                  DataOutputStream(this).use { d ->
+                    d.writeByte(0x12) // INV_SUBTYPE_BATCH_PLAN
+                    d.writeInt(0)
+                    d.writeByte(0) // PLAN_STATUS_COMPLETE
+                    d.writeInt(1) // consumedCount
+                    d.writeInt(1) // acceptedCount
+                    d.write(UuidV7Generator.toBytes(offeredId))
+                  }
+                }.toByteArray()
                 WifiDirectFrameCodec.writeFrame(
                   sock.outputStream,
                   WifiDirectFrameType.INVENTORY,
-                  cipher.encryptFrame(WifiDirectFrameType.INVENTORY, emptyWants),
+                  cipher.encryptFrame(WifiDirectFrameType.INVENTORY, acceptPlan),
                 )
 
                 // Swap unsolicitedId in place of offeredId!

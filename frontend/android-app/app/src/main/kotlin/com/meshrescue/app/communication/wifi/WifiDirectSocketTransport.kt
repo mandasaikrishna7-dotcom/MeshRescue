@@ -163,16 +163,44 @@ class WifiDirectSessionCipher private constructor(
   private var closed: Boolean = false
   private var outboundCounter: Long = 0L
   private var inboundExpectedCounter: Long = 0L
+  private var totalBytesSent: Int = 0
   private var totalBytesReceived: Int = 0
+
+  fun remainingOutboundBytes(maxSessionBytes: Int): Int =
+    synchronized(lock) {
+      maxOf(0, maxSessionBytes - totalBytesSent)
+    }
+
+  fun remainingInboundBytes(maxSessionBytes: Int): Int =
+    synchronized(lock) {
+      maxOf(0, maxSessionBytes - totalBytesReceived)
+    }
+
+  fun remainingOutboundFrames(): Int =
+    synchronized(lock) {
+      maxOf(0, (WifiDirectConstants.MAX_FRAMES_PER_SESSION - outboundCounter).toInt())
+    }
+
+  fun remainingInboundFrames(): Int =
+    synchronized(lock) {
+      maxOf(0, (WifiDirectConstants.MAX_FRAMES_PER_SESSION - inboundExpectedCounter).toInt())
+    }
 
   fun encryptFrame(
     frameType: WifiDirectFrameType,
     plaintext: ByteArray,
+    maxSessionBytes: Int = WifiDirectConstants.MAX_SESSION_BATCH_BYTES,
   ): ByteArray =
     synchronized(lock) {
       check(!closed) { "WifiDirectSessionCipher is closed" }
       check(outboundCounter < WifiDirectConstants.MAX_FRAMES_PER_SESSION) {
         "MAX_FRAMES_PER_SESSION exceeded on Wi-Fi Direct link"
+      }
+      val effectiveCap = minOf(maxSessionBytes, WifiDirectConstants.MAX_SESSION_BATCH_BYTES)
+      val estimatedEncryptedSize = plaintext.size + WifiDirectConstants.AES_GCM_NONCE_BYTES + WifiDirectConstants.AES_GCM_TAG_BYTES
+      val nextTotalSent = totalBytesSent.toLong() + estimatedEncryptedSize.toLong()
+      require(nextTotalSent <= effectiveCap) {
+        "Wi-Fi Direct outbound session batch limit exceeded ($nextTotalSent > $effectiveCap)"
       }
       val counter = outboundCounter++
       val nonce = buildNonce(outboundPrefix, counter)
@@ -187,6 +215,7 @@ class WifiDirectSessionCipher private constructor(
       cipher.updateAAD(aad)
       val encrypted = cipher.doFinal(plaintext)
 
+      totalBytesSent = nextTotalSent.toInt()
       ByteArray(WifiDirectConstants.AES_GCM_NONCE_BYTES + encrypted.size).also { out ->
         System.arraycopy(nonce, 0, out, 0, WifiDirectConstants.AES_GCM_NONCE_BYTES)
         System.arraycopy(encrypted, 0, out, WifiDirectConstants.AES_GCM_NONCE_BYTES, encrypted.size)
@@ -196,6 +225,7 @@ class WifiDirectSessionCipher private constructor(
   fun decryptFrame(
     frameType: WifiDirectFrameType,
     encryptedPayload: ByteArray,
+    maxSessionBytes: Int = WifiDirectConstants.MAX_SESSION_BATCH_BYTES,
   ): ByteArray =
     synchronized(lock) {
       check(!closed) { "WifiDirectSessionCipher is closed" }
@@ -203,9 +233,10 @@ class WifiDirectSessionCipher private constructor(
       require(encryptedPayload.size >= minSize) {
         "Encrypted Wi-Fi Direct frame too small: ${encryptedPayload.size}"
       }
+      val effectiveCap = minOf(maxSessionBytes, WifiDirectConstants.MAX_SESSION_BATCH_BYTES)
       val nextTotalBytes = totalBytesReceived.toLong() + encryptedPayload.size.toLong()
-      require(nextTotalBytes <= WifiDirectConstants.MAX_SESSION_BATCH_BYTES) {
-        "Wi-Fi Direct session batch limit exceeded ($nextTotalBytes > ${WifiDirectConstants.MAX_SESSION_BATCH_BYTES})"
+      require(nextTotalBytes <= effectiveCap) {
+        "Wi-Fi Direct session batch limit exceeded ($nextTotalBytes > $effectiveCap)"
       }
       check(inboundExpectedCounter < WifiDirectConstants.MAX_FRAMES_PER_SESSION) {
         "MAX_FRAMES_PER_SESSION exceeded on inbound Wi-Fi Direct link"
@@ -357,6 +388,10 @@ data class WifiDirectSyncOutcome(
   val verifiedPeerDeviceId: String,
   val sentMessagesCount: Int,
   val receivedMessagesCount: Int,
+  val rejectedMessagesCount: Int = 0,
+  val deferredBySessionLimit: Boolean = false,
+  val pagesExchanged: Int = 0,
+  val batchesCompleted: Int = 0,
 )
 
 /**
@@ -487,7 +522,35 @@ class WifiDirectSyncExchange(
   private val meshRouter: MeshRouter,
   private val isMessageAlreadyKnown: suspend (String) -> Boolean,
   private val secureRandom: SecureRandom = SecureRandom(),
+  private val retryCountsProvider: suspend () -> Map<String, Int> = { emptyMap() },
+  private val inventoryPageSize: Int = WifiDirectConstants.DEFAULT_INVENTORY_PAGE_SIZE,
+  private val maxInventoryPages: Int = WifiDirectConstants.MAX_INVENTORY_PAGES_PER_SESSION,
+  private val transferBatchSize: Int = WifiDirectConstants.DEFAULT_TRANSFER_BATCH_SIZE,
+  private val maxBatchPayloadBytes: Int = WifiDirectConstants.DEFAULT_MAX_BATCH_BYTES,
+  private val maxSessionBatchBytes: Int = WifiDirectConstants.MAX_SESSION_BATCH_BYTES,
+  private val maxMessageRetryCount: Int = WifiDirectConstants.MAX_TRANSFER_RETRIES_PER_MESSAGE,
 ) {
+  init {
+    require(inventoryPageSize in 1..WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
+      "inventoryPageSize out of bounds: $inventoryPageSize"
+    }
+    require(maxInventoryPages in 1..WifiDirectConstants.MAX_INVENTORY_PAGES_PER_SESSION) {
+      "maxInventoryPages out of bounds: $maxInventoryPages"
+    }
+    require(transferBatchSize in 1..WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
+      "transferBatchSize out of bounds: $transferBatchSize"
+    }
+    require(maxBatchPayloadBytes in 1..WifiDirectConstants.MAX_SESSION_BATCH_BYTES) {
+      "maxBatchPayloadBytes out of bounds: $maxBatchPayloadBytes"
+    }
+    require(maxSessionBatchBytes in 1..WifiDirectConstants.MAX_SESSION_BATCH_BYTES) {
+      "maxSessionBatchBytes out of bounds: $maxSessionBatchBytes"
+    }
+    require(maxMessageRetryCount >= 1) {
+      "maxMessageRetryCount must be >= 1, was $maxMessageRetryCount"
+    }
+  }
+
   suspend fun runSession(
     socket: WifiDirectSocketHandle,
     isClientRole: Boolean,
@@ -509,55 +572,101 @@ class WifiDirectSyncExchange(
       cipher = establishedCipher
       socket.setReadTimeout(WifiDirectConstants.SOCKET_READ_TIMEOUT_MS.toInt())
 
-      // Exchange active inventory summary and transfer only missing/eligible envelopes.
-      val batch = meshRouter.getNextOutboundBatch(limit = WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE)
+      // Prepare bounded active outbound inventory for this peer (respecting retry ceiling).
+      val retryCounts = runCatching { retryCountsProvider() }.getOrDefault(emptyMap())
+      val inventoryLimit = minOf(WifiDirectConstants.MAX_SESSION_INVENTORY_IDS, inventoryPageSize * maxInventoryPages)
+      val batch = meshRouter.getNextOutboundBatch(limit = inventoryLimit)
       val eligibleById = LinkedHashMap<String, MeshEnvelope>()
       for (env in batch) {
         val msgId = env.originPacket.messageId
+        val retryCount = retryCounts[msgId] ?: 0
+        if (retryCount >= maxMessageRetryCount) continue
         if (meshRouter.shouldSendToPeer(msgId, verifiedPeerId) && !eligibleById.containsKey(msgId)) {
           eligibleById[msgId] = env
         }
       }
 
-      val localSummaryIds = eligibleById.keys.toList()
-      val peerSummaryIds: List<String> =
+      // Exchange paginated inventories symmetrically (Client -> Server pages, then Server -> Client pages).
+      val localIds = eligibleById.keys.toList()
+      val (peerOfferedIds, pagesExchanged) =
         if (isClientRole) {
-          sendEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY, encodeIdList(localSummaryIds))
-          decodeIdList(receiveEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY))
+          val sentPages = sendInventoryPages(socket, establishedCipher, localIds)
+          val (receivedIds, recPages) = receiveInventoryPages(socket, establishedCipher)
+          receivedIds to (sentPages + recPages)
         } else {
-          val fromClient = decodeIdList(receiveEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY))
-          sendEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY, encodeIdList(localSummaryIds))
-          fromClient
+          val (receivedIds, recPages) = receiveInventoryPages(socket, establishedCipher)
+          val sentPages = sendInventoryPages(socket, establishedCipher, localIds)
+          receivedIds to (recPages + sentPages)
         }
 
-      val wantedFromPeer = peerSummaryIds.filter { msgId -> !isMessageAlreadyKnown(msgId) }
-      val peerWantsFromUs: List<String> =
-        if (isClientRole) {
-          sendEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY, encodeIdList(wantedFromPeer))
-          decodeIdList(receiveEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY))
-        } else {
-          val clientWants = decodeIdList(receiveEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY))
-          sendEncrypted(socket, establishedCipher, WifiDirectFrameType.INVENTORY, encodeIdList(wantedFromPeer))
-          clientWants
-        }
+      // Reconcile strictly missing IDs (already deduplicated across pages).
+      val wantedFromPeer = peerOfferedIds.filter { msgId -> !isMessageAlreadyKnown(msgId) }
 
-      val toSend = peerWantsFromUs.mapNotNull { id -> eligibleById[id] }
-      val wantedSet = wantedFromPeer.toSet()
+      // Multi-batch bidirectional transfers honoring batch, session-byte, and frame limits.
       var sentCount = 0
       var receivedCount = 0
+      var rejectedCount = 0
+      var deferredByLimit = false
+      var batchesCompleted = 0
 
       if (isClientRole) {
-        sentCount = sendEnvelopesAndAwaitAcks(socket, establishedCipher, toSend, verifiedPeerId)
-        receivedCount = receiveEnvelopesAndSendAcks(socket, establishedCipher, wantedSet, wantedFromPeer.size)
+        val outStats =
+          runOutboundSyncLoop(
+            socket = socket,
+            cipher = establishedCipher,
+            eligibleById = eligibleById,
+            verifiedPeerId = verifiedPeerId,
+            retryCounts = retryCounts,
+          )
+        sentCount += outStats.transferred
+        rejectedCount += outStats.rejected
+        deferredByLimit = deferredByLimit || outStats.deferredByLimit
+        batchesCompleted += outStats.batches
+
+        val inStats =
+          runInboundSyncLoop(
+            socket = socket,
+            cipher = establishedCipher,
+            wantedFromPeer = wantedFromPeer,
+          )
+        receivedCount += inStats.transferred
+        rejectedCount += inStats.rejected
+        deferredByLimit = deferredByLimit || inStats.deferredByLimit
+        batchesCompleted += inStats.batches
       } else {
-        receivedCount = receiveEnvelopesAndSendAcks(socket, establishedCipher, wantedSet, wantedFromPeer.size)
-        sentCount = sendEnvelopesAndAwaitAcks(socket, establishedCipher, toSend, verifiedPeerId)
+        val inStats =
+          runInboundSyncLoop(
+            socket = socket,
+            cipher = establishedCipher,
+            wantedFromPeer = wantedFromPeer,
+          )
+        receivedCount += inStats.transferred
+        rejectedCount += inStats.rejected
+        deferredByLimit = deferredByLimit || inStats.deferredByLimit
+        batchesCompleted += inStats.batches
+
+        val outStats =
+          runOutboundSyncLoop(
+            socket = socket,
+            cipher = establishedCipher,
+            eligibleById = eligibleById,
+            verifiedPeerId = verifiedPeerId,
+            retryCounts = retryCounts,
+          )
+        sentCount += outStats.transferred
+        rejectedCount += outStats.rejected
+        deferredByLimit = deferredByLimit || outStats.deferredByLimit
+        batchesCompleted += outStats.batches
       }
 
       return WifiDirectSyncOutcome(
         verifiedPeerDeviceId = verifiedPeerId,
         sentMessagesCount = sentCount,
         receivedMessagesCount = receivedCount,
+        rejectedMessagesCount = rejectedCount,
+        deferredBySessionLimit = deferredByLimit,
+        pagesExchanged = pagesExchanged,
+        batchesCompleted = batchesCompleted,
       )
     } finally {
       localEphemeral.close()
@@ -731,30 +840,321 @@ class WifiDirectSyncExchange(
     }
   }
 
+  private data class DirectionSyncStats(
+    val transferred: Int,
+    val rejected: Int,
+    val deferredByLimit: Boolean,
+    val batches: Int,
+  )
+
+  private data class BatchSendStats(
+    val sent: Int,
+    val rejected: Int,
+  )
+
+  private data class BatchReceiveStats(
+    val accepted: Int,
+    val rejected: Int,
+  )
+
+  private fun sendInventoryPages(
+    socket: WifiDirectSocketHandle,
+    cipher: WifiDirectSessionCipher,
+    ids: List<String>,
+  ): Int {
+    val pages = if (ids.isEmpty()) listOf(emptyList()) else ids.chunked(inventoryPageSize)
+    require(pages.size <= maxInventoryPages) {
+      "Outbound inventory page count ${pages.size} exceeds cap $maxInventoryPages"
+    }
+    pages.forEachIndexed { pageIndex, pageIds ->
+      val hasMore = pageIndex < pages.lastIndex
+      sendEncrypted(
+        socket,
+        cipher,
+        WifiDirectFrameType.INVENTORY,
+        encodeInventorySummaryPage(pageIndex, hasMore, pageIds),
+      )
+    }
+    return pages.size
+  }
+
+  private fun receiveInventoryPages(
+    socket: WifiDirectSocketHandle,
+    cipher: WifiDirectSessionCipher,
+  ): Pair<List<String>, Int> {
+    val deduplicatedIds = LinkedHashSet<String>()
+    val maxTotalIds = WifiDirectConstants.MAX_SESSION_INVENTORY_IDS
+    var expectedPageIndex = 0
+    while (true) {
+      if (expectedPageIndex >= maxInventoryPages) {
+        throw SecurityException("Peer inventory exceeded $maxInventoryPages pages")
+      }
+      val page = decodeInventorySummaryPage(receiveEncrypted(socket, cipher, WifiDirectFrameType.INVENTORY))
+      require(page.pageIndex == expectedPageIndex) {
+        "Unexpected inventory pageIndex ${page.pageIndex} (expected $expectedPageIndex)"
+      }
+      for (id in page.ids) {
+        if (deduplicatedIds.size >= maxTotalIds) {
+          throw SecurityException("Peer inventory exceeded session ID cap $maxTotalIds")
+        }
+        deduplicatedIds.add(id)
+      }
+      expectedPageIndex++
+      if (!page.hasMorePages) break
+    }
+    return deduplicatedIds.toList() to expectedPageIndex
+  }
+
+  private suspend fun runInboundSyncLoop(
+    socket: WifiDirectSocketHandle,
+    cipher: WifiDirectSessionCipher,
+    wantedFromPeer: List<String>,
+  ): DirectionSyncStats {
+    var cursor = 0
+    var batchIndex = 0
+    var totalAccepted = 0
+    var totalRejected = 0
+    var deferred = false
+
+    while (batchIndex < WifiDirectConstants.MAX_BATCHES_PER_SESSION) {
+      val remainingInboundBytes = cipher.remainingInboundBytes(maxSessionBatchBytes)
+      val remainingOutboundBytes = cipher.remainingOutboundBytes(maxSessionBatchBytes)
+      val canFitNextBatchFrames = cipher.remainingInboundFrames() >= 4 && cipher.remainingOutboundFrames() >= 4
+      val endIdx = minOf(cursor + transferBatchSize, wantedFromPeer.size)
+      val toRequest =
+        if (cursor < wantedFromPeer.size &&
+          canFitNextBatchFrames &&
+          remainingInboundBytes > 512 &&
+          remainingOutboundBytes > 256
+        ) {
+          wantedFromPeer.subList(cursor, endIdx)
+        } else {
+          if (cursor < wantedFromPeer.size) deferred = true
+          emptyList()
+        }
+
+      sendEncrypted(
+        socket,
+        cipher,
+        WifiDirectFrameType.INVENTORY,
+        encodeWantBatch(batchIndex, toRequest),
+      )
+
+      val plan = decodeBatchPlan(receiveEncrypted(socket, cipher, WifiDirectFrameType.INVENTORY))
+      require(plan.batchIndex == batchIndex) {
+        "Unexpected BATCH_PLAN index ${plan.batchIndex} (expected $batchIndex)"
+      }
+      val requestedSet = toRequest.toSet()
+      val seenPlanIds = HashSet<String>(plan.acceptedIds.size)
+      for (plannedId in plan.acceptedIds) {
+        if (plannedId !in requestedSet || !seenPlanIds.add(plannedId)) {
+          throw SecurityException("Peer BATCH_PLAN contained unauthorized or duplicate ID $plannedId")
+        }
+      }
+      require(plan.consumedCount in plan.acceptedIds.size..toRequest.size) {
+        "Invalid BATCH_PLAN consumedCount ${plan.consumedCount} for batch size ${toRequest.size}"
+      }
+
+      if (toRequest.isEmpty()) {
+        break
+      }
+
+      if (plan.acceptedIds.isNotEmpty()) {
+        val batchStats =
+          receiveEnvelopesAndSendAcks(
+            socket = socket,
+            cipher = cipher,
+            expectedIds = seenPlanIds,
+            expectedCount = plan.acceptedIds.size,
+          )
+        totalAccepted += batchStats.accepted
+        totalRejected += batchStats.rejected
+        batchIndex++
+      } else {
+        batchIndex++
+      }
+
+      when (plan.planStatus) {
+        PLAN_STATUS_SESSION_CAP -> {
+          deferred = true
+          break
+        }
+        PLAN_STATUS_BATCH_CAP -> {
+          require(plan.consumedCount > 0) { "BATCH_CAP plan made zero progress" }
+          cursor += plan.consumedCount
+        }
+        else -> {
+          cursor = endIdx
+        }
+      }
+
+      if (cursor >= wantedFromPeer.size) {
+        // Send empty terminal WANT_BATCH so sender exits loop symmetrically.
+        sendEncrypted(
+          socket,
+          cipher,
+          WifiDirectFrameType.INVENTORY,
+          encodeWantBatch(batchIndex, emptyList()),
+        )
+        val termPlan = decodeBatchPlan(receiveEncrypted(socket, cipher, WifiDirectFrameType.INVENTORY))
+        require(termPlan.batchIndex == batchIndex && termPlan.acceptedIds.isEmpty()) {
+          "Invalid terminal BATCH_PLAN"
+        }
+        break
+      }
+    }
+
+    return DirectionSyncStats(
+      transferred = totalAccepted,
+      rejected = totalRejected,
+      deferredByLimit = deferred,
+      batches = batchIndex,
+    )
+  }
+
+  private suspend fun runOutboundSyncLoop(
+    socket: WifiDirectSocketHandle,
+    cipher: WifiDirectSessionCipher,
+    eligibleById: Map<String, MeshEnvelope>,
+    verifiedPeerId: String,
+    retryCounts: Map<String, Int>,
+  ): DirectionSyncStats {
+    val requestedByPeerInSession = HashSet<String>()
+    var expectedBatchIndex = 0
+    var totalSent = 0
+    var totalRejected = 0
+    var deferred = false
+    var batchesCompleted = 0
+
+    while (expectedBatchIndex < WifiDirectConstants.MAX_BATCHES_PER_SESSION) {
+      val wantBatch = decodeWantBatch(receiveEncrypted(socket, cipher, WifiDirectFrameType.INVENTORY))
+      require(wantBatch.batchIndex == expectedBatchIndex) {
+        "Unexpected WANT_BATCH index ${wantBatch.batchIndex} (expected $expectedBatchIndex)"
+      }
+      if (wantBatch.requestedIds.isEmpty()) {
+        sendEncrypted(
+          socket,
+          cipher,
+          WifiDirectFrameType.INVENTORY,
+          encodeBatchPlan(expectedBatchIndex, emptyList(), PLAN_STATUS_COMPLETE, 0),
+        )
+        break
+      }
+
+      val packedEnvelopes = ArrayList<Pair<MeshEnvelope, ByteArray>>()
+      val packedIds = ArrayList<String>()
+      var batchPlainBytes = 0L
+      var cumulativeEncryptedNeeded = 0L
+      val overheadBytes = WifiDirectConstants.AES_GCM_NONCE_BYTES + WifiDirectConstants.AES_GCM_TAG_BYTES
+      // Reserve ~512B + 4 frames headroom for control/inventory continuation.
+      val availableOutboundBytes = (cipher.remainingOutboundBytes(maxSessionBatchBytes) - 512).coerceAtLeast(0)
+      val availableOutboundFrames = cipher.remainingOutboundFrames() - 3
+      val availableInboundFrames = cipher.remainingInboundFrames() - 3
+      var planStatus = PLAN_STATUS_COMPLETE
+      var consumedCount = 0
+
+      for (msgId in wantBatch.requestedIds) {
+        val env =
+          eligibleById[msgId]
+            ?: throw SecurityException("Peer requested unauthorized or non-offered messageId: $msgId")
+        if (msgId in requestedByPeerInSession) {
+          throw SecurityException("Duplicate messageId $msgId in WANT_BATCH (batch $expectedBatchIndex)")
+        }
+        if (!meshRouter.shouldSendToPeer(msgId, verifiedPeerId)) {
+          requestedByPeerInSession.add(msgId)
+          consumedCount++
+          continue
+        }
+
+        val wireBytes = encodeWireEnvelope(env)
+        val encryptedSize = wireBytes.size.toLong() + overheadBytes.toLong()
+        val framesNeeded = packedEnvelopes.size + 1
+
+        val exceedsBatchCap = packedEnvelopes.isNotEmpty() && (batchPlainBytes + wireBytes.size > maxBatchPayloadBytes)
+        val exceedsSessionBytes = cumulativeEncryptedNeeded + encryptedSize > availableOutboundBytes
+        val exceedsFrames = framesNeeded > availableOutboundFrames || framesNeeded > availableInboundFrames
+
+        if (exceedsSessionBytes || exceedsFrames) {
+          planStatus = PLAN_STATUS_SESSION_CAP
+          break
+        }
+        if (exceedsBatchCap) {
+          planStatus = PLAN_STATUS_BATCH_CAP
+          break
+        }
+
+        requestedByPeerInSession.add(msgId)
+        packedEnvelopes.add(env to wireBytes)
+        packedIds.add(msgId)
+        consumedCount++
+        batchPlainBytes += wireBytes.size
+        cumulativeEncryptedNeeded += encryptedSize
+      }
+
+      sendEncrypted(
+        socket,
+        cipher,
+        WifiDirectFrameType.INVENTORY,
+        encodeBatchPlan(expectedBatchIndex, packedIds, planStatus, consumedCount),
+      )
+
+      if (packedEnvelopes.isNotEmpty()) {
+        val batchStats = sendEnvelopesAndAwaitAcks(socket, cipher, packedEnvelopes, verifiedPeerId, retryCounts)
+        totalSent += batchStats.sent
+        totalRejected += batchStats.rejected
+        batchesCompleted++
+      }
+
+      if (planStatus == PLAN_STATUS_SESSION_CAP) {
+        deferred = true
+        break
+      }
+      expectedBatchIndex++
+    }
+
+    return DirectionSyncStats(
+      transferred = totalSent,
+      rejected = totalRejected,
+      deferredByLimit = deferred,
+      batches = batchesCompleted,
+    )
+  }
+
   private suspend fun sendEnvelopesAndAwaitAcks(
     socket: WifiDirectSocketHandle,
     cipher: WifiDirectSessionCipher,
-    envelopes: List<MeshEnvelope>,
+    envelopesAndWire: List<Pair<MeshEnvelope, ByteArray>>,
     verifiedPeerDeviceId: String,
-  ): Int {
+    retryCounts: Map<String, Int>,
+  ): BatchSendStats {
     var sent = 0
-    for (envelope in envelopes) {
-      val wireBytes = encodeWireEnvelope(envelope)
+    var rejected = 0
+    for ((envelope, wireBytes) in envelopesAndWire) {
+      val msgId = envelope.originPacket.messageId
       sendEncrypted(socket, cipher, WifiDirectFrameType.MESH_ENVELOPE, wireBytes)
       val ackPlain = receiveEncrypted(socket, cipher, WifiDirectFrameType.TRANSFER_ACK)
       val (ackedMsgId, acceptedStatus) = decodeTransferAck(ackPlain)
-      require(ackedMsgId == envelope.originPacket.messageId) { "Mismatched TRANSFER_ACK ID" }
-      if (acceptedStatus == ACK_ACCEPTED || acceptedStatus == ACK_DUPLICATE) {
-        meshRouter.recordPeerRelaySuccess(
-          messageId = ackedMsgId,
-          correlationRequestId = envelope.originPacket.correlationRequestId,
-          peerDeviceId = verifiedPeerDeviceId,
-          isLocalOrigin = envelope.originPacket.originDeviceId == identitySigner.deviceId,
-        )
-        sent++
+      require(ackedMsgId == msgId) { "Mismatched TRANSFER_ACK ID" }
+      when (acceptedStatus) {
+        ACK_ACCEPTED, ACK_DUPLICATE -> {
+          meshRouter.recordPeerRelaySuccess(
+            messageId = ackedMsgId,
+            correlationRequestId = envelope.originPacket.correlationRequestId,
+            peerDeviceId = verifiedPeerDeviceId,
+            isLocalOrigin = envelope.originPacket.originDeviceId == identitySigner.deviceId,
+          )
+          sent++
+        }
+        else -> {
+          rejected++
+          val currentRetry = retryCounts[msgId] ?: 0
+          if (currentRetry < maxMessageRetryCount) {
+            meshRouter.scheduleTransferRetry(msgId, currentRetry)
+          }
+        }
       }
     }
-    return sent
+    return BatchSendStats(sent = sent, rejected = rejected)
   }
 
   private suspend fun receiveEnvelopesAndSendAcks(
@@ -762,14 +1162,15 @@ class WifiDirectSyncExchange(
     cipher: WifiDirectSessionCipher,
     expectedIds: Set<String>,
     expectedCount: Int,
-  ): Int {
+  ): BatchReceiveStats {
     var acceptedCount = 0
-    val receivedInSession = HashSet<String>(expectedCount)
+    var rejectedCount = 0
+    val receivedInBatch = HashSet<String>(expectedCount)
     repeat(expectedCount) {
       val plain = receiveEncrypted(socket, cipher, WifiDirectFrameType.MESH_ENVELOPE)
       val envelope = decodeWireEnvelope(plain)
       val msgId = envelope.originPacket.messageId
-      if (msgId !in expectedIds || !receivedInSession.add(msgId)) {
+      if (msgId !in expectedIds || !receivedInBatch.add(msgId)) {
         sendEncrypted(
           socket,
           cipher,
@@ -789,7 +1190,10 @@ class WifiDirectSyncExchange(
           is IncomingMessageOutcome.RejectedExpired,
           is IncomingMessageOutcome.RejectedMaxHops,
           is IncomingMessageOutcome.RejectedInvalid,
-          -> ACK_REJECTED
+          -> {
+            rejectedCount++
+            ACK_REJECTED
+          }
         }
       sendEncrypted(
         socket,
@@ -798,7 +1202,7 @@ class WifiDirectSyncExchange(
         encodeTransferAck(msgId, ackCode),
       )
     }
-    return acceptedCount
+    return BatchReceiveStats(accepted = acceptedCount, rejected = rejectedCount)
   }
 
   private fun sendEncrypted(
@@ -807,7 +1211,7 @@ class WifiDirectSyncExchange(
     frameType: WifiDirectFrameType,
     plaintext: ByteArray,
   ) {
-    val encrypted = cipher.encryptFrame(frameType, plaintext)
+    val encrypted = cipher.encryptFrame(frameType, plaintext, maxSessionBatchBytes)
     WifiDirectFrameCodec.writeFrame(socket.outputStream, frameType, encrypted)
   }
 
@@ -820,7 +1224,7 @@ class WifiDirectSyncExchange(
     require(frame.frameType == expectedType) {
       "Expected encrypted $expectedType frame, got ${frame.frameType}"
     }
-    return cipher.decryptFrame(expectedType, frame.payloadBytes)
+    return cipher.decryptFrame(expectedType, frame.payloadBytes, maxSessionBatchBytes)
   }
 
   private fun buildSessionContext(port: Int): ByteArray {
@@ -956,12 +1360,37 @@ class WifiDirectSyncExchange(
     }
   }
 
-  private fun encodeIdList(ids: List<String>): ByteArray {
+  private data class ParsedInventorySummaryPage(
+    val pageIndex: Int,
+    val hasMorePages: Boolean,
+    val ids: List<String>,
+  )
+
+  private data class ParsedWantBatch(
+    val batchIndex: Int,
+    val requestedIds: List<String>,
+  )
+
+  private data class ParsedBatchPlan(
+    val batchIndex: Int,
+    val acceptedIds: List<String>,
+    val planStatus: Int,
+    val consumedCount: Int,
+  )
+
+  private fun encodeInventorySummaryPage(
+    pageIndex: Int,
+    hasMorePages: Boolean,
+    ids: List<String>,
+  ): ByteArray {
     require(ids.size <= WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
-      "Too many inventory IDs: ${ids.size}"
+      "Too many inventory IDs on page: ${ids.size}"
     }
     return ByteArrayOutputStream().also { baos ->
       DataOutputStream(baos).use { out ->
+        out.writeByte(INV_SUBTYPE_SUMMARY_PAGE)
+        out.writeInt(pageIndex)
+        out.writeByte(if (hasMorePages) 1 else 0)
         out.writeInt(ids.size)
         for (id in ids) {
           out.write(UuidV7Generator.toBytes(id))
@@ -970,19 +1399,111 @@ class WifiDirectSyncExchange(
     }.toByteArray()
   }
 
-  private fun decodeIdList(bytes: ByteArray): List<String> {
+  private fun decodeInventorySummaryPage(bytes: ByteArray): ParsedInventorySummaryPage {
     DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+      require(input.readUnsignedByte() == INV_SUBTYPE_SUMMARY_PAGE) {
+        "Expected INVENTORY_SUMMARY page subtype"
+      }
+      val pageIndex = input.readInt()
+      require(pageIndex in 0 until maxInventoryPages) { "Inventory pageIndex out of bounds: $pageIndex" }
+      val hasMore = input.readUnsignedByte() != 0
       val count = input.readInt()
       require(count in 0..WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
-        "Inventory ID count out of bounds: $count"
+        "Inventory page ID count out of bounds: $count"
       }
       val out = ArrayList<String>(count)
       repeat(count) {
         val raw = ByteArray(16).also { input.readFully(it) }
         out.add(UuidV7Generator.fromBytes(raw))
       }
-      require(input.available() == 0) { "Trailing bytes in inventory ID list" }
-      return out
+      require(input.available() == 0) { "Trailing bytes in INVENTORY_SUMMARY page" }
+      return ParsedInventorySummaryPage(pageIndex, hasMore, out)
+    }
+  }
+
+  private fun encodeWantBatch(
+    batchIndex: Int,
+    ids: List<String>,
+  ): ByteArray {
+    require(ids.size <= WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
+      "Too many WANT_BATCH IDs: ${ids.size}"
+    }
+    return ByteArrayOutputStream().also { baos ->
+      DataOutputStream(baos).use { out ->
+        out.writeByte(INV_SUBTYPE_WANT_BATCH)
+        out.writeInt(batchIndex)
+        out.writeInt(ids.size)
+        for (id in ids) {
+          out.write(UuidV7Generator.toBytes(id))
+        }
+      }
+    }.toByteArray()
+  }
+
+  private fun decodeWantBatch(bytes: ByteArray): ParsedWantBatch {
+    DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+      require(input.readUnsignedByte() == INV_SUBTYPE_WANT_BATCH) { "Expected WANT_BATCH subtype" }
+      val batchIndex = input.readInt()
+      require(batchIndex >= 0) { "Negative WANT_BATCH index: $batchIndex" }
+      val count = input.readInt()
+      require(count in 0..WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
+        "WANT_BATCH ID count out of bounds: $count"
+      }
+      val out = ArrayList<String>(count)
+      repeat(count) {
+        val raw = ByteArray(16).also { input.readFully(it) }
+        out.add(UuidV7Generator.fromBytes(raw))
+      }
+      require(input.available() == 0) { "Trailing bytes in WANT_BATCH" }
+      return ParsedWantBatch(batchIndex, out)
+    }
+  }
+
+  private fun encodeBatchPlan(
+    batchIndex: Int,
+    acceptedIds: List<String>,
+    planStatus: Int,
+    consumedCount: Int,
+  ): ByteArray {
+    require(acceptedIds.size <= WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
+      "Too many BATCH_PLAN IDs: ${acceptedIds.size}"
+    }
+    return ByteArrayOutputStream().also { baos ->
+      DataOutputStream(baos).use { out ->
+        out.writeByte(INV_SUBTYPE_BATCH_PLAN)
+        out.writeInt(batchIndex)
+        out.writeByte(planStatus)
+        out.writeInt(consumedCount)
+        out.writeInt(acceptedIds.size)
+        for (id in acceptedIds) {
+          out.write(UuidV7Generator.toBytes(id))
+        }
+      }
+    }.toByteArray()
+  }
+
+  private fun decodeBatchPlan(bytes: ByteArray): ParsedBatchPlan {
+    DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+      require(input.readUnsignedByte() == INV_SUBTYPE_BATCH_PLAN) { "Expected BATCH_PLAN subtype" }
+      val batchIndex = input.readInt()
+      require(batchIndex >= 0) { "Negative BATCH_PLAN index: $batchIndex" }
+      val planStatus = input.readUnsignedByte()
+      require(planStatus in PLAN_STATUS_COMPLETE..PLAN_STATUS_SESSION_CAP) {
+        "Invalid BATCH_PLAN status: $planStatus"
+      }
+      val consumedCount = input.readInt()
+      require(consumedCount >= 0) { "Negative consumedCount: $consumedCount" }
+      val count = input.readInt()
+      require(count in 0..WifiDirectConstants.MAX_INVENTORY_IDS_PER_MESSAGE) {
+        "BATCH_PLAN ID count out of bounds: $count"
+      }
+      val out = ArrayList<String>(count)
+      repeat(count) {
+        val raw = ByteArray(16).also { input.readFully(it) }
+        out.add(UuidV7Generator.fromBytes(raw))
+      }
+      require(input.available() == 0) { "Trailing bytes in BATCH_PLAN" }
+      return ParsedBatchPlan(batchIndex, out, planStatus, consumedCount)
     }
   }
 
@@ -1107,6 +1628,14 @@ class WifiDirectSyncExchange(
     private const val MSG_HELLO_INIT = 1
     private const val MSG_HELLO_CHALLENGE = 2
     private const val MSG_HELLO_PROVE = 3
+
+    private const val INV_SUBTYPE_SUMMARY_PAGE = 0x10
+    private const val INV_SUBTYPE_WANT_BATCH = 0x11
+    private const val INV_SUBTYPE_BATCH_PLAN = 0x12
+
+    private const val PLAN_STATUS_COMPLETE = 0
+    private const val PLAN_STATUS_BATCH_CAP = 1
+    private const val PLAN_STATUS_SESSION_CAP = 2
 
     private const val ACK_ACCEPTED = 1
     private const val ACK_DUPLICATE = 2
