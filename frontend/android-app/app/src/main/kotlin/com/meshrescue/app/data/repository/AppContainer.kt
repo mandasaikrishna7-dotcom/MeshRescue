@@ -1,6 +1,7 @@
 package com.meshrescue.app.data.repository
 
 import android.content.Context
+import com.meshrescue.app.communication.MeshDiagnosticsMonitor
 import com.meshrescue.app.communication.bluetooth.AndroidBleAdvertiserBackend
 import com.meshrescue.app.communication.bluetooth.AndroidBleBatteryStateProvider
 import com.meshrescue.app.communication.bluetooth.AndroidBleGattClientBackend
@@ -255,6 +256,15 @@ class AppContainer(context: Context) {
       retryCountsProvider = {
         meshQueueRepository.getAllActiveMessages().associate { it.messageId to it.retryCount }
       },
+    )
+  }
+
+  val meshDiagnosticsMonitor: MeshDiagnosticsMonitor by lazy {
+    MeshDiagnosticsMonitor(
+      bleRuntimeController = bleRuntimeController,
+      bleConnectionManager = bleConnectionManager,
+      wifiDirectManager = wifiDirectManager,
+      meshQueueRepository = meshQueueRepository,
     )
   }
 }
