@@ -1,0 +1,16 @@
+# Maven build output
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# Local environment secrets (never commit .env)
+.env
+.env.*
+!.env.example
+
+# IDE & OS metadata
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
