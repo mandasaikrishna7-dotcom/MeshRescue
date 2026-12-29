@@ -50,6 +50,8 @@ import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.MeshTopAppBar
 import com.meshrescue.app.presentation.components.PlannedFeatureNoticeCard
 import com.meshrescue.app.presentation.components.StatusTone
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun RequestsRouteScreen(
@@ -59,7 +61,14 @@ fun RequestsRouteScreen(
   onCreateEmergencyClick: () -> Unit,
   modifier: Modifier = Modifier,
   onOpenRequestDetail: (String) -> Unit = {},
-  viewModel: RequestsViewModel = viewModel { RequestsViewModel(emergencyRepository) },
+  internetConnectedFlow: Flow<Boolean> = flowOf(false),
+  viewModel: RequestsViewModel =
+    viewModel {
+      RequestsViewModel(
+        emergencyRepository = emergencyRepository,
+        internetConnectedFlow = internetConnectedFlow,
+      )
+    },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   Column(modifier = modifier) {

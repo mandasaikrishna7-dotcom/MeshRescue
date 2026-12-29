@@ -59,6 +59,7 @@ class SosSubmissionCoordinator(
   private val isBleRuntimeActive: () -> Boolean = { false },
   private val refreshBleRuntime: () -> Unit = {},
   private val requestWifiDirectSync: (isCritical: Boolean) -> Unit = {},
+  private val requestBackendSync: () -> Unit = {},
 ) {
   /**
    * Atomically persists [request] locally + signs/enqueues its origin emergency envelope in Room
@@ -124,6 +125,7 @@ class SosSubmissionCoordinator(
       runNonFatalSync { refreshBleRuntime() }
     }
     runNonFatalSync { requestWifiDirectSync(request.severity == EmergencySeverity.CRITICAL) }
+    runNonFatalSync { requestBackendSync() }
   }
 
   private inline fun runNonFatalSync(block: () -> Unit) {
@@ -157,6 +159,7 @@ class SosSubmissionCoordinator(
       wifiDirectManager: WifiDirectManager,
       updateCachedAdvertiseSummary: (BleAdvertiseRequest) -> Unit,
       wifiDirectReadyProvider: () -> Boolean,
+      requestBackendSync: () -> Unit = {},
     ): SosSubmissionCoordinator =
       SosSubmissionCoordinator(
         emergencyRepository = emergencyRepository,
@@ -200,6 +203,7 @@ class SosSubmissionCoordinator(
             wifiDirectManager.start(startDiscoveryIfReady = true)
           }
         },
+        requestBackendSync = requestBackendSync,
       )
   }
 }

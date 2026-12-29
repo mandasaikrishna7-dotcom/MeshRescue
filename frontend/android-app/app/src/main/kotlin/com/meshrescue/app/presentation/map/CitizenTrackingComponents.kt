@@ -123,6 +123,10 @@ internal fun CitizenDeliveryTimelineSection(
       )
     }
 
+    if (presentation.backendSync != null) {
+      OnlineGatewaySyncSection(backendSync = presentation.backendSync)
+    }
+
     if (presentation.noResponderUpdateNotice != null) {
       Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -327,6 +331,59 @@ internal fun VerifiedResponderProgressSection(
         style = MaterialTheme.typography.labelSmall,
         color = colors.textMuted,
       )
+    }
+  }
+}
+
+@Composable
+internal fun OnlineGatewaySyncSection(
+  backendSync: BackendSyncPresentation,
+  modifier: Modifier = Modifier,
+) {
+  val colors = MeshTheme.colors
+  Surface(
+    modifier = modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(MeshRadius.md),
+    color = colors.surfaceElevated,
+    border = BorderStroke(1.dp, colors.borderSubtle),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(MeshSpacing.md),
+      verticalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Online Gateway Sync",
+          style = MaterialTheme.typography.labelLarge,
+          color = colors.textPrimary,
+          fontWeight = FontWeight.SemiBold,
+        )
+        MeshStatusPill(text = backendSync.label, tone = backendSync.tone)
+      }
+      Text(
+        text = backendSync.detail,
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+      )
+      if (backendSync.serverReceiptSummary != null || backendSync.timestampEpochMs != null) {
+        val parts = mutableListOf<String>()
+        if (backendSync.serverReceiptSummary != null) {
+          parts.add(backendSync.serverReceiptSummary)
+        }
+        if (backendSync.timestampEpochMs != null) {
+          val prefix = if (backendSync.isTimestampRetry) "Next retry" else "Updated"
+          parts.add("$prefix: ${formatLocalTime(backendSync.timestampEpochMs)}")
+        }
+        Text(
+          text = parts.joinToString(" • "),
+          style = MaterialTheme.typography.labelSmall,
+          color = colors.textMuted,
+        )
+      }
     }
   }
 }

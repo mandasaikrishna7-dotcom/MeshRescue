@@ -1,0 +1,753 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 6,
+    "identityHash": "8b6a3520e6eb703190cb1d0b7cd333b3",
+    "entities": [
+      {
+        "tableName": "emergency_requests",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `category` TEXT NOT NULL, `severity` TEXT NOT NULL, `affected_people` INTEGER NOT NULL, `location_note` TEXT NOT NULL, `details` TEXT NOT NULL, `status` TEXT NOT NULL, `created_at_epoch_ms` INTEGER NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, `origin_device_id` TEXT NOT NULL DEFAULT '', `origin_message_id` TEXT NOT NULL DEFAULT '', `inbound_trust_state` TEXT NOT NULL DEFAULT 'LOCAL_ORIGIN', `mesh_delivery_state` TEXT NOT NULL DEFAULT 'NOT_QUEUED', `hop_count` INTEGER NOT NULL DEFAULT 0, `sync_sequence` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "severity",
+            "columnName": "severity",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "affectedPeople",
+            "columnName": "affected_people",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "locationNote",
+            "columnName": "location_note",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "details",
+            "columnName": "details",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "created_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updated_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originDeviceId",
+            "columnName": "origin_device_id",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "originMessageId",
+            "columnName": "origin_message_id",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
+          },
+          {
+            "fieldPath": "inboundTrustState",
+            "columnName": "inbound_trust_state",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'LOCAL_ORIGIN'"
+          },
+          {
+            "fieldPath": "meshDeliveryState",
+            "columnName": "mesh_delivery_state",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'NOT_QUEUED'"
+          },
+          {
+            "fieldPath": "hopCount",
+            "columnName": "hop_count",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "syncSequence",
+            "columnName": "sync_sequence",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_emergency_requests_origin_message_id",
+            "unique": false,
+            "columnNames": [
+              "origin_message_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_emergency_requests_origin_message_id` ON `${TABLE_NAME}` (`origin_message_id`)"
+          },
+          {
+            "name": "index_emergency_requests_origin_device_id",
+            "unique": false,
+            "columnNames": [
+              "origin_device_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_emergency_requests_origin_device_id` ON `${TABLE_NAME}` (`origin_device_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "mesh_outbox",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_id` TEXT NOT NULL, `correlation_request_id` TEXT NOT NULL, `priority` INTEGER NOT NULL, `message_type` TEXT NOT NULL, `origin_packet_raw_bytes` BLOB NOT NULL, `hop_count` INTEGER NOT NULL, `max_hops` INTEGER NOT NULL, `initial_ttl_seconds` INTEGER NOT NULL, `remaining_ttl_seconds` INTEGER NOT NULL, `previous_hop_header_hash` BLOB NOT NULL, `relayer_device_id` TEXT NOT NULL, `relayer_public_key` BLOB NOT NULL, `hop_signature` BLOB NOT NULL, `created_at_epoch_ms` INTEGER NOT NULL, `received_elapsed_ms` INTEGER NOT NULL, `last_checkpoint_elapsed_ms` INTEGER NOT NULL, `last_checkpoint_wall_ms` INTEGER NOT NULL, `retry_count` INTEGER NOT NULL, `next_attempt_at_epoch_ms` INTEGER NOT NULL, `state` TEXT NOT NULL, PRIMARY KEY(`message_id`))",
+        "fields": [
+          {
+            "fieldPath": "messageId",
+            "columnName": "message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "correlationRequestId",
+            "columnName": "correlation_request_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "priority",
+            "columnName": "priority",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageType",
+            "columnName": "message_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originPacketRawBytes",
+            "columnName": "origin_packet_raw_bytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hopCount",
+            "columnName": "hop_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxHops",
+            "columnName": "max_hops",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "initialTtlSeconds",
+            "columnName": "initial_ttl_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remainingTtlSeconds",
+            "columnName": "remaining_ttl_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "previousHopHeaderHash",
+            "columnName": "previous_hop_header_hash",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relayerDeviceId",
+            "columnName": "relayer_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relayerPublicKey",
+            "columnName": "relayer_public_key",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hopSignature",
+            "columnName": "hop_signature",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "created_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receivedElapsedMs",
+            "columnName": "received_elapsed_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastCheckpointElapsedMs",
+            "columnName": "last_checkpoint_elapsed_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastCheckpointWallMs",
+            "columnName": "last_checkpoint_wall_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "retryCount",
+            "columnName": "retry_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextAttemptAtEpochMs",
+            "columnName": "next_attempt_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "state",
+            "columnName": "state",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "message_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_mesh_outbox_state_priority_created",
+            "unique": false,
+            "columnNames": [
+              "state",
+              "priority",
+              "created_at_epoch_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mesh_outbox_state_priority_created` ON `${TABLE_NAME}` (`state`, `priority`, `created_at_epoch_ms`)"
+          },
+          {
+            "name": "index_mesh_outbox_correlation_request_id",
+            "unique": false,
+            "columnNames": [
+              "correlation_request_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_mesh_outbox_correlation_request_id` ON `${TABLE_NAME}` (`correlation_request_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "seen_messages",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_id` TEXT NOT NULL, `first_seen_at_epoch_ms` INTEGER NOT NULL, `remaining_ttl_at_seen_seconds` INTEGER NOT NULL, `last_checkpoint_wall_ms` INTEGER NOT NULL, PRIMARY KEY(`message_id`))",
+        "fields": [
+          {
+            "fieldPath": "messageId",
+            "columnName": "message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firstSeenAtEpochMs",
+            "columnName": "first_seen_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remainingTtlAtSeenSeconds",
+            "columnName": "remaining_ttl_at_seen_seconds",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastCheckpointWallMs",
+            "columnName": "last_checkpoint_wall_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "message_id"
+          ]
+        }
+      },
+      {
+        "tableName": "delivery_acks",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ack_id` TEXT NOT NULL, `target_message_id` TEXT NOT NULL, `correlation_request_id` TEXT NOT NULL, `ack_type` TEXT NOT NULL, `ack_by_device_id` TEXT NOT NULL, `created_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`ack_id`))",
+        "fields": [
+          {
+            "fieldPath": "ackId",
+            "columnName": "ack_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "targetMessageId",
+            "columnName": "target_message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "correlationRequestId",
+            "columnName": "correlation_request_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackType",
+            "columnName": "ack_type",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackByDeviceId",
+            "columnName": "ack_by_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtEpochMs",
+            "columnName": "created_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ack_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_delivery_acks_unique_tuple",
+            "unique": true,
+            "columnNames": [
+              "target_message_id",
+              "ack_type",
+              "ack_by_device_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_delivery_acks_unique_tuple` ON `${TABLE_NAME}` (`target_message_id`, `ack_type`, `ack_by_device_id`)"
+          },
+          {
+            "name": "index_delivery_acks_correlation_request_id",
+            "unique": false,
+            "columnNames": [
+              "correlation_request_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_delivery_acks_correlation_request_id` ON `${TABLE_NAME}` (`correlation_request_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "peer_relays",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`message_id` TEXT NOT NULL, `peer_device_id` TEXT NOT NULL, `relayed_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`message_id`, `peer_device_id`))",
+        "fields": [
+          {
+            "fieldPath": "messageId",
+            "columnName": "message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "peerDeviceId",
+            "columnName": "peer_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relayedAtEpochMs",
+            "columnName": "relayed_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "message_id",
+            "peer_device_id"
+          ]
+        }
+      },
+      {
+        "tableName": "volunteer_profile",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`profile_id` TEXT NOT NULL, `is_available` INTEGER NOT NULL, `capabilities_serialized` TEXT NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`profile_id`))",
+        "fields": [
+          {
+            "fieldPath": "profileId",
+            "columnName": "profile_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isAvailable",
+            "columnName": "is_available",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "capabilitiesSerialized",
+            "columnName": "capabilities_serialized",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updated_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "profile_id"
+          ]
+        }
+      },
+      {
+        "tableName": "volunteer_missions",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`correlation_request_id` TEXT NOT NULL, `responder_device_id` TEXT NOT NULL, `mission_status` TEXT NOT NULL, `accepted_at_epoch_ms` INTEGER NOT NULL, `updated_at_epoch_ms` INTEGER NOT NULL, `is_verified_authority` INTEGER NOT NULL, `ack_status` TEXT NOT NULL, `ack_reason` TEXT NOT NULL, `ack_message_id` TEXT, `status_update_message_id` TEXT, PRIMARY KEY(`correlation_request_id`))",
+        "fields": [
+          {
+            "fieldPath": "correlationRequestId",
+            "columnName": "correlation_request_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "responderDeviceId",
+            "columnName": "responder_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "missionStatus",
+            "columnName": "mission_status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "acceptedAtEpochMs",
+            "columnName": "accepted_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updated_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isVerifiedAuthority",
+            "columnName": "is_verified_authority",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackStatus",
+            "columnName": "ack_status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackReason",
+            "columnName": "ack_reason",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ackMessageId",
+            "columnName": "ack_message_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "statusUpdateMessageId",
+            "columnName": "status_update_message_id",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "correlation_request_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_volunteer_missions_mission_status",
+            "unique": false,
+            "columnNames": [
+              "mission_status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_volunteer_missions_mission_status` ON `${TABLE_NAME}` (`mission_status`)"
+          },
+          {
+            "name": "index_volunteer_missions_responder_device_id",
+            "unique": false,
+            "columnNames": [
+              "responder_device_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_volunteer_missions_responder_device_id` ON `${TABLE_NAME}` (`responder_device_id`)"
+          }
+        ]
+      },
+      {
+        "tableName": "emergency_response_tracking",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`emergency_request_id` TEXT NOT NULL, `responder_device_id` TEXT NOT NULL, `verified_authority_state` TEXT NOT NULL, `response_status` TEXT NOT NULL, `received_at_epoch_ms` INTEGER NOT NULL, `status_update_message_id` TEXT NOT NULL, `sequence_number` INTEGER NOT NULL, `status_updated_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`emergency_request_id`))",
+        "fields": [
+          {
+            "fieldPath": "emergencyRequestId",
+            "columnName": "emergency_request_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "responderDeviceId",
+            "columnName": "responder_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verifiedAuthorityState",
+            "columnName": "verified_authority_state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "responseStatus",
+            "columnName": "response_status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receivedAtEpochMs",
+            "columnName": "received_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statusUpdateMessageId",
+            "columnName": "status_update_message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sequenceNumber",
+            "columnName": "sequence_number",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "statusUpdatedAtEpochMs",
+            "columnName": "status_updated_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "emergency_request_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_emergency_response_tracking_responder_device_id",
+            "unique": false,
+            "columnNames": [
+              "responder_device_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_emergency_response_tracking_responder_device_id` ON `${TABLE_NAME}` (`responder_device_id`)"
+          },
+          {
+            "name": "index_emergency_response_tracking_status_update_message_id",
+            "unique": false,
+            "columnNames": [
+              "status_update_message_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_emergency_response_tracking_status_update_message_id` ON `${TABLE_NAME}` (`status_update_message_id`)"
+          },
+          {
+            "name": "index_emergency_response_tracking_response_status",
+            "unique": false,
+            "columnNames": [
+              "response_status"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_emergency_response_tracking_response_status` ON `${TABLE_NAME}` (`response_status`)"
+          }
+        ]
+      },
+      {
+        "tableName": "backend_sync_records",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`emergency_request_id` TEXT NOT NULL, `origin_message_id` TEXT NOT NULL, `origin_device_id` TEXT NOT NULL, `sync_state` TEXT NOT NULL, `retry_count` INTEGER NOT NULL, `next_retry_at_epoch_ms` INTEGER NOT NULL, `last_attempt_at_epoch_ms` INTEGER, `last_http_status` INTEGER, `last_error_summary` TEXT, `server_receipt_id` TEXT, `server_emergency_id` TEXT, `synced_at_epoch_ms` INTEGER, `updated_at_epoch_ms` INTEGER NOT NULL, PRIMARY KEY(`emergency_request_id`))",
+        "fields": [
+          {
+            "fieldPath": "emergencyRequestId",
+            "columnName": "emergency_request_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originMessageId",
+            "columnName": "origin_message_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originDeviceId",
+            "columnName": "origin_device_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncState",
+            "columnName": "sync_state",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "retryCount",
+            "columnName": "retry_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "nextRetryAtEpochMs",
+            "columnName": "next_retry_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAttemptAtEpochMs",
+            "columnName": "last_attempt_at_epoch_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastHttpStatus",
+            "columnName": "last_http_status",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastErrorSummary",
+            "columnName": "last_error_summary",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serverReceiptId",
+            "columnName": "server_receipt_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serverEmergencyId",
+            "columnName": "server_emergency_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "syncedAtEpochMs",
+            "columnName": "synced_at_epoch_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "updatedAtEpochMs",
+            "columnName": "updated_at_epoch_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "emergency_request_id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_backend_sync_origin_msg_device",
+            "unique": true,
+            "columnNames": [
+              "origin_message_id",
+              "origin_device_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_backend_sync_origin_msg_device` ON `${TABLE_NAME}` (`origin_message_id`, `origin_device_id`)"
+          },
+          {
+            "name": "index_backend_sync_state_next_retry",
+            "unique": false,
+            "columnNames": [
+              "sync_state",
+              "next_retry_at_epoch_ms"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_backend_sync_state_next_retry` ON `${TABLE_NAME}` (`sync_state`, `next_retry_at_epoch_ms`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8b6a3520e6eb703190cb1d0b7cd333b3')"
+    ]
+  }
+}

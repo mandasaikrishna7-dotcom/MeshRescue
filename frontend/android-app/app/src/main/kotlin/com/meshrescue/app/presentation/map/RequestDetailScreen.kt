@@ -37,6 +37,8 @@ import com.meshrescue.app.presentation.components.MeshResponsiveScrollColumn
 import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.MeshTopAppBar
 import com.meshrescue.app.presentation.components.StatusTone
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun RequestDetailRouteScreen(
@@ -44,11 +46,13 @@ fun RequestDetailRouteScreen(
   emergencyRepository: EmergencyRepository,
   onBackClick: () -> Unit,
   modifier: Modifier = Modifier,
+  internetConnectedFlow: Flow<Boolean> = flowOf(false),
   viewModel: RequestDetailViewModel =
     viewModel(key = "request-detail-$requestId") {
       RequestDetailViewModel(
         requestId = requestId,
         emergencyRepository = emergencyRepository,
+        internetConnectedFlow = internetConnectedFlow,
       )
     },
 ) {

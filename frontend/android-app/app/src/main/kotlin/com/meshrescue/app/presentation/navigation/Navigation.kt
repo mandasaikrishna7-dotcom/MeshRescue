@@ -114,6 +114,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
               onOpenRequestDetail = { requestId ->
                 MeshBackStackOps.openRoute(backStack, RequestDetailRoute(requestId))
               },
+              internetConnectedFlow = appContainer.internetConnectivityObserver.isConnected,
             )
           }
 
@@ -122,6 +123,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
               requestId = route.requestId,
               emergencyRepository = appContainer.emergencyRepository,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },
+              internetConnectedFlow = appContainer.internetConnectivityObserver.isConnected,
             )
           }
 

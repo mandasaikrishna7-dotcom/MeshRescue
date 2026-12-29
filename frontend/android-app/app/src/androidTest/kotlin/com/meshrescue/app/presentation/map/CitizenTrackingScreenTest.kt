@@ -5,6 +5,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
+import com.meshrescue.app.domain.model.BackendSyncRecord
+import com.meshrescue.app.domain.model.BackendSyncState
 import com.meshrescue.app.domain.model.CitizenEmergencyTracking
 import com.meshrescue.app.domain.model.EmergencyCategory
 import com.meshrescue.app.domain.model.EmergencyRequest
@@ -165,5 +167,50 @@ class CitizenTrackingScreenTest {
     composeTestRule.onNodeWithText("Delivery Failed / Expired").assertExists()
     composeTestRule.onNodeWithText("Delivery Expired Before Confirmation").assertExists()
     assertTrue(composeTestRule.onAllNodesWithText("Verified Responder Progress").fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test
+  fun backendGatewaySync_distinguishesGatewayUploadFromResponderVerification() {
+    val req = citizenRequest(MeshDeliveryState.QUEUED_FOR_RELAY)
+    val syncRecord =
+      BackendSyncRecord(
+        emergencyRequestId = req.id,
+        originMessageId = req.originMessageId,
+        originDeviceId = req.originDeviceId,
+        syncState = BackendSyncState.SYNCED_TO_GATEWAY,
+        lastHttpStatus = 201,
+        serverReceiptId = "srv-rec-101",
+        syncedAtEpochMs = 1_735_700_120_000L,
+        updatedAtEpochMs = 1_735_700_120_000L,
+      )
+    val item =
+      TrackedEmergencyItem(
+        request = req,
+        tracking = null,
+        presentation = buildCitizenTrackingPresentation(req, null, syncRecord, isInternetConnected = true),
+        backendSync = syncRecord,
+      )
+
+    composeTestRule.setContent {
+      MeshRescueTheme {
+        RequestDetailScreen(
+          uiState = RequestDetailUiState(requestId = req.id, isLoading = false, item = item),
+          onBackClick = {},
+          onToggleResolved = {},
+          onDeleteRequest = {},
+          onDismissError = {},
+        )
+      }
+    }
+
+    composeTestRule.onNodeWithText("Online Gateway Sync").assertExists()
+    assertTrue(composeTestRule.onAllNodesWithText("Synced to gateway").fetchSemanticsNodes().isNotEmpty())
+    composeTestRule.onNodeWithText(
+      "Uploaded to the online rescue gateway. Server receipt confirms upload only and does not prove responder receipt or agency verification.",
+    ).assertExists()
+    assertTrue(composeTestRule.onAllNodesWithText("Verified Responder Progress").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("Agency Verified").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("Acknowledged").fetchSemanticsNodes().isEmpty())
+    assertTrue(composeTestRule.onAllNodesWithText("Response in progress").fetchSemanticsNodes().isEmpty())
   }
 }

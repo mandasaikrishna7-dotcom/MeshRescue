@@ -101,6 +101,12 @@ dependencies {
 
   // Protobuf (BLE outer transport framing)
   implementation(libs.protobuf.javalite)
+
+  // JSON Serialization & Durable Background Work
+  implementation(libs.kotlinx.serialization.json)
+  implementation(libs.androidx.work.runtime.ktx)
+  testImplementation(libs.androidx.work.testing)
+  androidTestImplementation(libs.androidx.work.testing)
 }
 
 protobuf {

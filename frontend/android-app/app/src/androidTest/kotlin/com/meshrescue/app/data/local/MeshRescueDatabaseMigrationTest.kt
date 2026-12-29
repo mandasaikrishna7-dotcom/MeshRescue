@@ -253,10 +253,72 @@ class MeshRescueDatabaseMigrationTest {
     migratedDb.close()
   }
 
+  @Test
+  fun migrate5To6_preservesExistingDataAndCreatesBackendSyncRecords() {
+    helper.createDatabase(TEST_DB_NAME_V5_V6, 5).apply {
+      execSQL(
+        """
+        INSERT INTO emergency_requests (
+          id, category, severity, affected_people, location_note, details, status,
+          created_at_epoch_ms, updated_at_epoch_ms, origin_device_id, origin_message_id,
+          inbound_trust_state, mesh_delivery_state, hop_count, sync_sequence
+        ) VALUES (
+          'req-v5', 'RESCUE', 'CRITICAL', 2, 'Harbor Gate', 'Need boat', 'SAVED_LOCALLY',
+          5000, 5000, 'citizen-dev', '019404a0-0000-7000-8000-000000000003',
+          'LOCAL_ORIGIN', 'QUEUED_FOR_RELAY', 0, 1
+        )
+        """.trimIndent(),
+      )
+      close()
+    }
+
+    val migratedDb =
+      helper.runMigrationsAndValidate(
+        TEST_DB_NAME_V5_V6,
+        6,
+        true,
+        MeshRescueDatabase.MIGRATION_5_6,
+      )
+
+    migratedDb.query(
+      "SELECT id, mesh_delivery_state FROM emergency_requests WHERE id = 'req-v5'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("req-v5", cursor.getString(0))
+      assertEquals("QUEUED_FOR_RELAY", cursor.getString(1))
+    }
+
+    migratedDb.execSQL(
+      """
+      INSERT INTO backend_sync_records (
+        emergency_request_id, origin_message_id, origin_device_id, sync_state,
+        retry_count, next_retry_at_epoch_ms, last_attempt_at_epoch_ms, last_http_status,
+        last_error_summary, server_receipt_id, server_emergency_id, synced_at_epoch_ms,
+        updated_at_epoch_ms
+      ) VALUES (
+        'req-v5', '019404a0-0000-7000-8000-000000000003', 'citizen-dev', 'PENDING',
+        0, 0, NULL, NULL, NULL, NULL, NULL, NULL, 5000
+      )
+      """.trimIndent(),
+    )
+    migratedDb.query(
+      "SELECT sync_state, retry_count FROM backend_sync_records WHERE emergency_request_id = 'req-v5'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("PENDING", cursor.getString(0))
+      assertEquals(0, cursor.getInt(1))
+    }
+
+    migratedDb.close()
+  }
+
   companion object {
     private const val TEST_DB_NAME = "meshrescue-migration-test.db"
     private const val TEST_DB_NAME_V2_V3 = "meshrescue-migration-v2-v3-test.db"
     private const val TEST_DB_NAME_V3_V4 = "meshrescue-migration-v3-v4-test.db"
     private const val TEST_DB_NAME_V4_V5 = "meshrescue-migration-v4-v5-test.db"
+    private const val TEST_DB_NAME_V5_V6 = "meshrescue-migration-v5-v6-test.db"
   }
 }

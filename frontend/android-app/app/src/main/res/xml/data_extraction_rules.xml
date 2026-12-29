@@ -1,14 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
-    <!-- Exclude local emergency and mesh queue Room SQLite files (including WAL/SHM) from cloud backup and device transfers. -->
+    <!-- Exclude local emergency and mesh queue Room SQLite files (including WAL/SHM) and encrypted auth prefs from cloud backup and device transfers. -->
     <cloud-backup>
         <exclude domain="database" path="meshrescue.db" />
         <exclude domain="database" path="meshrescue.db-wal" />
         <exclude domain="database" path="meshrescue.db-shm" />
+        <exclude domain="sharedpref" path="meshrescue_backend_auth.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="meshrescue.db" />
         <exclude domain="database" path="meshrescue.db-wal" />
         <exclude domain="database" path="meshrescue.db-shm" />
+        <exclude domain="sharedpref" path="meshrescue_backend_auth.xml" />
     </device-transfer>
 </data-extraction-rules>

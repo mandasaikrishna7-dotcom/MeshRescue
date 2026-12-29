@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.meshrescue.app.data.local.dao.BackendSyncDao
 import com.meshrescue.app.data.local.dao.DeliveryAckDao
 import com.meshrescue.app.data.local.dao.EmergencyDao
 import com.meshrescue.app.data.local.dao.MeshOutboxDao
@@ -14,6 +15,7 @@ import com.meshrescue.app.data.local.dao.ResponderTrackingDao
 import com.meshrescue.app.data.local.dao.SeenMessageDao
 import com.meshrescue.app.data.local.dao.VolunteerMissionDao
 import com.meshrescue.app.data.local.dao.VolunteerProfileDao
+import com.meshrescue.app.data.local.entity.BackendSyncEntity
 import com.meshrescue.app.data.local.entity.DeliveryAckEntity
 import com.meshrescue.app.data.local.entity.EmergencyEntity
 import com.meshrescue.app.data.local.entity.MeshOutboxEntity
@@ -33,8 +35,9 @@ import com.meshrescue.app.data.local.entity.VolunteerProfileEntity
     VolunteerProfileEntity::class,
     VolunteerMissionEntity::class,
     ResponderTrackingEntity::class,
+    BackendSyncEntity::class,
   ],
-  version = 5,
+  version = 6,
   exportSchema = true,
 )
 abstract class MeshRescueDatabase : RoomDatabase() {
@@ -53,6 +56,8 @@ abstract class MeshRescueDatabase : RoomDatabase() {
   abstract fun volunteerMissionDao(): VolunteerMissionDao
 
   abstract fun responderTrackingDao(): ResponderTrackingDao
+
+  abstract fun backendSyncDao(): BackendSyncDao
 
   companion object {
     const val DATABASE_NAME = "meshrescue.db"
@@ -240,6 +245,38 @@ abstract class MeshRescueDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_5_6 =
+      object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `backend_sync_records` (
+              `emergency_request_id` TEXT NOT NULL,
+              `origin_message_id` TEXT NOT NULL,
+              `origin_device_id` TEXT NOT NULL,
+              `sync_state` TEXT NOT NULL,
+              `retry_count` INTEGER NOT NULL,
+              `next_retry_at_epoch_ms` INTEGER NOT NULL,
+              `last_attempt_at_epoch_ms` INTEGER,
+              `last_http_status` INTEGER,
+              `last_error_summary` TEXT,
+              `server_receipt_id` TEXT,
+              `server_emergency_id` TEXT,
+              `synced_at_epoch_ms` INTEGER,
+              `updated_at_epoch_ms` INTEGER NOT NULL,
+              PRIMARY KEY(`emergency_request_id`)
+            )
+            """.trimIndent(),
+          )
+          db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_backend_sync_origin_msg_device` ON `backend_sync_records` (`origin_message_id`, `origin_device_id`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_backend_sync_state_next_retry` ON `backend_sync_records` (`sync_state`, `next_retry_at_epoch_ms`)",
+          )
+        }
+      }
+
     @Volatile
     private var instance: MeshRescueDatabase? = null
 
@@ -252,7 +289,7 @@ abstract class MeshRescueDatabase : RoomDatabase() {
                 context.applicationContext,
                 MeshRescueDatabase::class.java,
                 DATABASE_NAME,
-              ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+              ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
               .build()
               .also { created -> instance = created }
         }

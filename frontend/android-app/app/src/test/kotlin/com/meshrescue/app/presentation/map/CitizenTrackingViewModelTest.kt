@@ -1,5 +1,7 @@
 package com.meshrescue.app.presentation.map
 
+import com.meshrescue.app.domain.model.BackendSyncRecord
+import com.meshrescue.app.domain.model.BackendSyncState
 import com.meshrescue.app.domain.model.CitizenEmergencyTracking
 import com.meshrescue.app.domain.model.EmergencyCategory
 import com.meshrescue.app.domain.model.EmergencyRequest
@@ -240,11 +242,67 @@ class CitizenTrackingViewModelTest {
 
     job.cancel()
   }
+
+  @Test
+  fun backendGatewaySync_isDisplayedSeparatelyFromMeshDeliveryAndNeverGrantsResponderVerification() =
+    runTest {
+      val repo = TrackingFakeEmergencyRepository()
+      val isOnline = MutableStateFlow(false)
+      repo.setRequests(listOf(sampleSos("req-sync-1", MeshDeliveryState.QUEUED_FOR_RELAY)))
+      repo.setBackendSync(
+        BackendSyncRecord(
+          emergencyRequestId = "req-sync-1",
+          originMessageId = "msg-req-sync-1",
+          originDeviceId = "citizen-dev",
+          syncState = BackendSyncState.PENDING,
+          updatedAtEpochMs = 1_735_700_000_000L,
+        ),
+      )
+
+      val detailVm =
+        RequestDetailViewModel(
+          requestId = "req-sync-1",
+          emergencyRepository = repo,
+          internetConnectedFlow = isOnline,
+        )
+      val job = backgroundScope.launch(testDispatcher) { detailVm.uiState.collect() }
+
+      assertEquals("Waiting for internet", detailVm.uiState.value.item!!.presentation.backendSync?.label)
+
+      isOnline.value = true
+      assertEquals("Upload queued", detailVm.uiState.value.item!!.presentation.backendSync?.label)
+
+      repo.setBackendSync(
+        BackendSyncRecord(
+          emergencyRequestId = "req-sync-1",
+          originMessageId = "msg-req-sync-1",
+          originDeviceId = "citizen-dev",
+          syncState = BackendSyncState.SYNCED_TO_GATEWAY,
+          lastHttpStatus = 201,
+          serverReceiptId = "srv-receipt-999",
+          syncedAtEpochMs = 1_735_700_050_000L,
+          updatedAtEpochMs = 1_735_700_050_000L,
+        ),
+      )
+      val syncedPres = detailVm.uiState.value.item!!.presentation
+      assertEquals("Synced to gateway", syncedPres.backendSync?.label)
+      // Critical trust invariant: backend gateway sync never implies verified responder receipt or status.
+      assertFalse(syncedPres.hasVerifiedResponderReceipt)
+      assertNull(syncedPres.verifiedTracking)
+      assertNull(syncedPres.activeResponderStage)
+      assertEquals(
+        TimelineStepState.PENDING,
+        syncedPres.timelineSteps.first { it.id == DeliveryTimelineStepId.RECEIVED_BY_RESPONDER }.state,
+      )
+
+      job.cancel()
+    }
 }
 
 private class TrackingFakeEmergencyRepository : EmergencyRepository {
   private val requestsFlow = MutableStateFlow<List<EmergencyRequest>>(emptyList())
   private val trackingFlow = MutableStateFlow<Map<String, CitizenEmergencyTracking>>(emptyMap())
+  private val backendSyncFlow = MutableStateFlow<Map<String, BackendSyncRecord>>(emptyMap())
 
   fun setRequests(requests: List<EmergencyRequest>) {
     requestsFlow.value = requests
@@ -252,6 +310,10 @@ private class TrackingFakeEmergencyRepository : EmergencyRepository {
 
   fun setTracking(tracking: CitizenEmergencyTracking) {
     trackingFlow.value = trackingFlow.value + (tracking.emergencyRequestId to tracking)
+  }
+
+  fun setBackendSync(record: BackendSyncRecord) {
+    backendSyncFlow.value = backendSyncFlow.value + (record.emergencyRequestId to record)
   }
 
   override fun observeAllRequests(): Flow<List<EmergencyRequest>> = requestsFlow
@@ -265,6 +327,16 @@ private class TrackingFakeEmergencyRepository : EmergencyRepository {
   override suspend fun getResponseTrackingForRequest(
     emergencyRequestId: String,
   ): CitizenEmergencyTracking? = trackingFlow.value[emergencyRequestId]
+
+  override fun observeBackendSync(): Flow<Map<String, BackendSyncRecord>> = backendSyncFlow
+
+  override fun observeBackendSyncForRequest(
+    emergencyRequestId: String,
+  ): Flow<BackendSyncRecord?> = backendSyncFlow.map { it[emergencyRequestId] }
+
+  override suspend fun getBackendSyncForRequest(
+    emergencyRequestId: String,
+  ): BackendSyncRecord? = backendSyncFlow.value[emergencyRequestId]
 
   override suspend fun getRequestById(id: String): EmergencyRequest? =
     requestsFlow.value.firstOrNull { it.id == id }

@@ -2,15 +2,18 @@ package com.meshrescue.app.presentation.map
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.meshrescue.app.domain.model.BackendSyncRecord
 import com.meshrescue.app.domain.model.CitizenEmergencyTracking
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencyStatus
 import com.meshrescue.app.domain.repository.EmergencyRepository
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -27,6 +30,7 @@ class RequestDetailViewModel(
   private val requestId: String,
   private val emergencyRepository: EmergencyRepository,
   private val timeProvider: () -> Long = System::currentTimeMillis,
+  internetConnectedFlow: Flow<Boolean> = flowOf(false),
 ) : ViewModel() {
   private val actionError = MutableStateFlow<String?>(null)
   private val deletedFlag = MutableStateFlow(false)
@@ -47,20 +51,35 @@ class RequestDetailViewModel(
       .map<CitizenEmergencyTracking?, CitizenEmergencyTracking?> { it }
       .catch { emit(null) }
 
+  private val backendSyncFlow =
+    emergencyRepository
+      .observeBackendSyncForRequest(requestId)
+      .map<BackendSyncRecord?, BackendSyncRecord?> { it }
+      .catch { emit(null) }
+
+  private val safeInternetFlow = internetConnectedFlow.catch { emit(false) }
+
+  private val trackingAndSyncCombined =
+    combine(trackingFlow, backendSyncFlow, safeInternetFlow) { tracking, sync, online ->
+      Triple(tracking, sync, online)
+    }
+
   val uiState: StateFlow<RequestDetailUiState> =
     combine(
       requestFlow,
-      trackingFlow,
+      trackingAndSyncCombined,
       deletedFlag,
       actionError,
-    ) { requestAndError, tracking, isDeleted, pendingError ->
+    ) { requestAndError, trackingSyncOnline, isDeleted, pendingError ->
       val (request, loadError) = requestAndError
+      val (tracking, syncRecord, isOnline) = trackingSyncOnline
       val trackedItem =
         request?.let {
           TrackedEmergencyItem(
             request = it,
             tracking = tracking,
-            presentation = buildCitizenTrackingPresentation(it, tracking),
+            presentation = buildCitizenTrackingPresentation(it, tracking, syncRecord, isOnline),
+            backendSync = syncRecord,
           )
         }
       RequestDetailUiState(

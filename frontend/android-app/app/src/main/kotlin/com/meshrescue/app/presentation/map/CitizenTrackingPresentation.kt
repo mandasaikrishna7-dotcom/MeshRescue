@@ -1,5 +1,7 @@
 package com.meshrescue.app.presentation.map
 
+import com.meshrescue.app.domain.model.BackendSyncRecord
+import com.meshrescue.app.domain.model.BackendSyncState
 import com.meshrescue.app.domain.model.CitizenEmergencyTracking
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencyStatus
@@ -39,6 +41,15 @@ enum class ResponderProgressStage(
   RESOLVED("Resolved", 4),
 }
 
+data class BackendSyncPresentation(
+  val label: String,
+  val tone: StatusTone,
+  val detail: String,
+  val serverReceiptSummary: String? = null,
+  val timestampEpochMs: Long? = null,
+  val isTimestampRetry: Boolean = false,
+)
+
 data class CitizenTrackingPresentation(
   val isLocalCitizenRequest: Boolean,
   val statusBadgeText: String,
@@ -53,21 +64,25 @@ data class CitizenTrackingPresentation(
   val noResponderUpdateNotice: String?,
   val failedOrExpiredNotice: String?,
   val localResolutionNote: String?,
+  val backendSync: BackendSyncPresentation? = null,
 )
 
 data class TrackedEmergencyItem(
   val request: EmergencyRequest,
   val tracking: CitizenEmergencyTracking?,
   val presentation: CitizenTrackingPresentation,
+  val backendSync: BackendSyncRecord? = null,
 )
 
 /**
  * Maps persisted Room emergency & response tracking records into citizen-facing status and
- * timeline state without ever treating queued, relayed, or unverified data as responder delivery.
+ * timeline state without ever treating queued, relayed, or server-synced data as responder delivery.
  */
 fun buildCitizenTrackingPresentation(
   request: EmergencyRequest,
   tracking: CitizenEmergencyTracking?,
+  backendSync: BackendSyncRecord? = null,
+  isInternetConnected: Boolean = false,
 ): CitizenTrackingPresentation {
   if (request.inboundTrustState != InboundTrustState.LOCAL_ORIGIN) {
     return CitizenTrackingPresentation(
@@ -285,6 +300,8 @@ fun buildCitizenTrackingPresentation(
       null
     }
 
+  val backendSyncPresentation = buildBackendSyncPresentation(backendSync, isInternetConnected)
+
   return CitizenTrackingPresentation(
     isLocalCitizenRequest = true,
     statusBadgeText = badgeText,
@@ -299,8 +316,88 @@ fun buildCitizenTrackingPresentation(
     noResponderUpdateNotice = noResponderUpdateNotice,
     failedOrExpiredNotice = failedOrExpiredNotice,
     localResolutionNote = localResolutionNote,
+    backendSync = backendSyncPresentation,
   )
 }
+
+private fun buildBackendSyncPresentation(
+  record: BackendSyncRecord?,
+  isInternetConnected: Boolean,
+): BackendSyncPresentation =
+  when (record?.syncState) {
+    null,
+    BackendSyncState.NOT_SYNCED,
+    ->
+      BackendSyncPresentation(
+        label = "Not synced",
+        tone = StatusTone.MUTED,
+        detail = "Saved locally on this device; not queued for online gateway upload.",
+      )
+    BackendSyncState.PENDING ->
+      if (!isInternetConnected) {
+        BackendSyncPresentation(
+          label = "Waiting for internet",
+          tone = StatusTone.WARNING,
+          detail =
+            "Saved offline and queued. Will upload automatically when internet access and valid authentication are available.",
+        )
+      } else {
+        BackendSyncPresentation(
+          label = "Upload queued",
+          tone = StatusTone.INFO,
+          detail = "Queued for background upload to the online rescue gateway.",
+        )
+      }
+    BackendSyncState.SYNCING ->
+      BackendSyncPresentation(
+        label = "Synchronizing",
+        tone = StatusTone.INFO,
+        detail = "Uploading emergency record to the online rescue gateway.",
+      )
+    BackendSyncState.SYNCED_TO_GATEWAY ->
+      BackendSyncPresentation(
+        label = "Synced to gateway",
+        tone = StatusTone.SAFE,
+        detail =
+          "Uploaded to the online rescue gateway. Server receipt confirms upload only and does not prove responder receipt or agency verification.",
+        serverReceiptSummary =
+          record.serverReceiptId?.takeIf { it.isNotBlank() }?.let { "Gateway Receipt: ${it.take(12)}..." },
+        timestampEpochMs = record.syncedAtEpochMs,
+      )
+    BackendSyncState.RETRY_PENDING -> {
+      val isAuthIssue =
+        record.lastHttpStatus == 401 ||
+          record.lastHttpStatus == 403 ||
+          record.lastErrorSummary == "AUTH_REQUIRED" ||
+          record.lastErrorSummary == "AUTH_EXPIRED"
+      if (isAuthIssue) {
+        BackendSyncPresentation(
+          label = "Authentication required",
+          tone = StatusTone.WARNING,
+          detail =
+            "Valid authentication credentials are required before uploading online. Your SOS remains saved locally and active in mesh.",
+          timestampEpochMs = record.lastAttemptAtEpochMs,
+        )
+      } else {
+        BackendSyncPresentation(
+          label = "Retry scheduled",
+          tone = StatusTone.WARNING,
+          detail =
+            "Online upload deferred after attempt ${record.retryCount} (${record.lastErrorSummary ?: "temporary error"}). Automatic retry scheduled.",
+          timestampEpochMs = record.nextRetryAtEpochMs.takeIf { it > 0L },
+          isTimestampRetry = true,
+        )
+      }
+    }
+    BackendSyncState.PERMANENT_FAILURE ->
+      BackendSyncPresentation(
+        label = "Permanent rejection",
+        tone = StatusTone.EMERGENCY,
+        detail =
+          "Online upload rejected (${record.lastErrorSummary ?: "permanent validation error"}). Your local SOS and offline mesh relay remain intact.",
+        timestampEpochMs = record.lastAttemptAtEpochMs,
+      )
+  }
 
 private data class Quad(
   val a: String,

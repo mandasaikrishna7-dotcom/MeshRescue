@@ -36,6 +36,13 @@ import com.meshrescue.app.communication.messaging.ResponderCredentialProvider
 import com.meshrescue.app.communication.messaging.SosSubmissionCoordinator
 import com.meshrescue.app.communication.messaging.UnprovisionedResponderCredentialProvider
 import com.meshrescue.app.communication.messaging.VolunteerMissionCoordinator
+import com.meshrescue.app.communication.sync.AndroidInternetConnectivityObserver
+import com.meshrescue.app.communication.sync.AndroidKeystoreAuthTokenStore
+import com.meshrescue.app.communication.sync.BackendSyncApiClient
+import com.meshrescue.app.communication.sync.BackendSyncCoordinator
+import com.meshrescue.app.communication.sync.BackendSyncScheduler
+import com.meshrescue.app.communication.sync.HttpBackendSyncApiClient
+import com.meshrescue.app.communication.sync.SharedPrefsBackendBaseUrlStore
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectBackend
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectSystemStateObserver
 import com.meshrescue.app.communication.wifi.WifiDirectCapabilityChecker
@@ -105,6 +112,7 @@ class AppContainer(context: Context) {
       securityProcessor = envelopeSecurityProcessor,
       roleProvider = { sessionStateRepository.selectedRole.value },
       responderTrackingDao = database.responderTrackingDao(),
+      backendSyncDao = database.backendSyncDao(),
     )
   }
 
@@ -303,6 +311,40 @@ class AppContainer(context: Context) {
     )
   }
 
+  val internetConnectivityObserver: AndroidInternetConnectivityObserver by lazy {
+    AndroidInternetConnectivityObserver(appContext)
+  }
+
+  val backendBaseUrlStore: SharedPrefsBackendBaseUrlStore by lazy {
+    SharedPrefsBackendBaseUrlStore(appContext)
+  }
+
+  val backendAuthTokenStore: AndroidKeystoreAuthTokenStore by lazy {
+    AndroidKeystoreAuthTokenStore(appContext)
+  }
+
+  val backendSyncApiClient: BackendSyncApiClient by lazy {
+    HttpBackendSyncApiClient(
+      baseUrlProvider = { backendBaseUrlStore.getBaseUrl() },
+    )
+  }
+
+  val backendSyncCoordinator: BackendSyncCoordinator by lazy {
+    BackendSyncCoordinator(
+      emergencyDao = database.emergencyDao(),
+      backendSyncDao = database.backendSyncDao(),
+      transactionRunner = transactionRunner,
+      apiClient = backendSyncApiClient,
+      authProvider = backendAuthTokenStore,
+      connectivityObserver = internetConnectivityObserver,
+      baseUrlProvider = { backendBaseUrlStore.getBaseUrl() },
+    )
+  }
+
+  val backendSyncScheduler: BackendSyncScheduler by lazy {
+    BackendSyncScheduler(appContext)
+  }
+
   val sosSubmissionCoordinator: SosSubmissionCoordinator by lazy {
     SosSubmissionCoordinator.createAndroid(
       emergencyRepository = emergencyRepository,
@@ -315,6 +357,7 @@ class AppContainer(context: Context) {
       wifiDirectManager = wifiDirectManager,
       updateCachedAdvertiseSummary = { summary -> cachedAdvertiseSummary = summary },
       wifiDirectReadyProvider = { wifiDirectSystemStateObserver.state.value.isReadyForConnections },
+      requestBackendSync = { backendSyncScheduler.scheduleSync() },
     )
   }
 
