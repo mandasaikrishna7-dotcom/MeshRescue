@@ -2,14 +2,17 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { getStoredApiBaseUrl, setStoredApiBaseUrl } from "../config/runtimeConfig";
 import { ApiClientError, RescueApiClient } from "../services/apiClient";
 import {
-  clearStoredSessionToken,
-  inspectJwtToken,
-  loadStoredSessionToken,
-  saveStoredSessionToken,
+  applyVerifiedProfile,
+  clearStoredSession,
+  isDashboardAuthorizedRole,
+  isSessionExpired,
+  loadStoredSession,
+  saveStoredSession,
+  sessionFromAuthResponse,
   type OperatorSession,
 } from "../services/authService";
 
-export interface AuthVerificationResult {
+export interface AuthActionResult {
   ok: boolean;
   error?: string;
 }
@@ -17,12 +20,12 @@ export interface AuthVerificationResult {
 export interface AuthContextValue {
   session: OperatorSession | null;
   isAuthenticated: boolean;
-  isVerifying: boolean;
+  isAuthenticating: boolean;
   sessionNotice: string | null;
   apiBaseUrl: string;
   apiClient: RescueApiClient;
   updateApiBaseUrl: (raw: string) => { valid: boolean; normalized: string; error?: string };
-  verifyAndSignInWithToken: (rawToken: string) => Promise<AuthVerificationResult>;
+  loginWithCredentials: (email: string, password: string) => Promise<AuthActionResult>;
   signOut: (notice?: string) => void;
   clearNotice: () => void;
 }
@@ -34,31 +37,18 @@ export const AuthProvider: React.FC<{
   initialFetchImpl?: typeof fetch;
 }> = ({ children, initialFetchImpl }) => {
   const [apiBaseUrl, setApiBaseUrl] = useState<string>(() => getStoredApiBaseUrl());
-  const [session, setSession] = useState<OperatorSession | null>(() => {
-    const existing = loadStoredSessionToken();
-    if (!existing) return null;
-    const inspected = inspectJwtToken(existing);
-    if (!inspected.validFormat || !inspected.claims || inspected.claims.expiredByClientClock) {
-      clearStoredSessionToken();
-      return null;
-    }
-    return {
-      bearerToken: existing,
-      claims: inspected.claims,
-      verifiedAtIso: "Restored session (awaiting backend request)",
-    };
-  });
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [session, setSession] = useState<OperatorSession | null>(() => loadStoredSession());
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
 
-  const tokenRef = useRef<string | null>(session?.bearerToken ?? null);
-  tokenRef.current = session?.bearerToken ?? null;
+  const tokenRef = useRef<string | null>(session?.accessToken ?? null);
+  tokenRef.current = session?.accessToken ?? null;
 
   const baseUrlRef = useRef<string>(apiBaseUrl);
   baseUrlRef.current = apiBaseUrl;
 
   const signOut = useCallback((notice?: string) => {
-    clearStoredSessionToken();
+    clearStoredSession();
     tokenRef.current = null;
     setSession(null);
     setSessionNotice(notice ?? null);
@@ -66,7 +56,7 @@ export const AuthProvider: React.FC<{
 
   const handleUnauthorized = useCallback(() => {
     if (tokenRef.current) {
-      signOut("Your backend bearer token expired or was rejected (401). Sign in again.");
+      signOut("Your backend session expired or was rejected (401). Please sign in again.");
     }
   }, [signOut]);
 
@@ -81,19 +71,26 @@ export const AuthProvider: React.FC<{
     [handleUnauthorized, initialFetchImpl],
   );
 
-  // Validate a restored session against the backend on mount if one exists in sessionStorage.
+  // Revalidate restored session against GET /api/v1/auth/me on mount.
   useEffect(() => {
-    const restoredToken = tokenRef.current;
-    if (!restoredToken) return;
+    if (!session) return;
+    const restoredToken = session.accessToken;
     const controller = new AbortController();
+
     apiClient
-      .listEmergencies({ page: 0, size: 1 }, controller.signal, restoredToken)
-      .then(() => {
-        setSession((prev) =>
-          prev && prev.bearerToken === restoredToken
-            ? { ...prev, verifiedAtIso: new Date().toISOString() }
-            : prev,
-        );
+      .getCurrentUser(controller.signal, restoredToken)
+      .then((profile) => {
+        if (controller.signal.aborted) return;
+        if (!profile.enabled || !isDashboardAuthorizedRole(profile.role)) {
+          signOut("Account lacks operations dashboard authorization.");
+          return;
+        }
+        setSession((prev) => {
+          if (!prev || prev.accessToken !== restoredToken) return prev;
+          const updated = applyVerifiedProfile(prev, profile);
+          saveStoredSession(updated);
+          return updated;
+        });
       })
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") {
@@ -106,8 +103,25 @@ export const AuthProvider: React.FC<{
           signOut(error.message);
         }
       });
+
     return () => controller.abort();
-  }, [apiClient, signOut]);
+    // Run only when restored token changes on initial mount or login.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiClient, session?.accessToken]);
+
+  // Automatically clear session when token expiry timestamp arrives.
+  useEffect(() => {
+    if (!session) return;
+    if (isSessionExpired(session)) {
+      signOut("Your operator JWT expired. Sign in again to continue.");
+      return;
+    }
+    const remainingMs = Math.max(0, session.expiresAtMs - Date.now());
+    const timer = window.setTimeout(() => {
+      signOut("Your operator JWT expired. Sign in again to continue.");
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [session, signOut]);
 
   const updateApiBaseUrl = useCallback((raw: string) => {
     const result = setStoredApiBaseUrl(raw);
@@ -118,37 +132,36 @@ export const AuthProvider: React.FC<{
     return result;
   }, []);
 
-  const verifyAndSignInWithToken = useCallback(
-    async (rawToken: string): Promise<AuthVerificationResult> => {
-      const inspected = inspectJwtToken(rawToken);
-      if (!inspected.validFormat || !inspected.claims) {
-        return { ok: false, error: inspected.error ?? "Invalid JWT format." };
-      }
-      if (inspected.claims.expiredByClientClock) {
-        return { ok: false, error: "This JWT has already expired according to its exp claim." };
+  const loginWithCredentials = useCallback(
+    async (email: string, password: string): Promise<AuthActionResult> => {
+      const trimmedEmail = email.trim();
+      if (!trimmedEmail || !password) {
+        return { ok: false, error: "Email and password are required." };
       }
 
-      const trimmedToken = rawToken.trim();
-      setIsVerifying(true);
+      setIsAuthenticating(true);
       setSessionNotice(null);
       try {
-        await apiClient.listEmergencies({ page: 0, size: 1 }, undefined, trimmedToken);
-        saveStoredSessionToken(trimmedToken);
-        tokenRef.current = trimmedToken;
-        setSession({
-          bearerToken: trimmedToken,
-          claims: inspected.claims,
-          verifiedAtIso: new Date().toISOString(),
-        });
+        const tokenResponse = await apiClient.login({ email: trimmedEmail, password });
+        if (!isDashboardAuthorizedRole(tokenResponse.role)) {
+          return {
+            ok: false,
+            error: `Role ${tokenResponse.role} is not permitted in the Admin Dashboard. VOLUNTEER or ADMIN access is required.`,
+          };
+        }
+        const nextSession = sessionFromAuthResponse(tokenResponse);
+        saveStoredSession(nextSession);
+        tokenRef.current = nextSession.accessToken;
+        setSession(nextSession);
         return { ok: true };
       } catch (error: unknown) {
         const message =
           error instanceof ApiClientError
             ? error.message
-            : "Failed to verify operator token with the MeshRescue backend.";
+            : "Authentication failed contacting MeshRescue backend.";
         return { ok: false, error: message };
       } finally {
-        setIsVerifying(false);
+        setIsAuthenticating(false);
       }
     },
     [apiClient],
@@ -159,24 +172,24 @@ export const AuthProvider: React.FC<{
   const value = useMemo<AuthContextValue>(
     () => ({
       session,
-      isAuthenticated: session !== null,
-      isVerifying,
+      isAuthenticated: session !== null && !isSessionExpired(session),
+      isAuthenticating,
       sessionNotice,
       apiBaseUrl,
       apiClient,
       updateApiBaseUrl,
-      verifyAndSignInWithToken,
+      loginWithCredentials,
       signOut,
       clearNotice,
     }),
     [
       session,
-      isVerifying,
+      isAuthenticating,
       sessionNotice,
       apiBaseUrl,
       apiClient,
       updateApiBaseUrl,
-      verifyAndSignInWithToken,
+      loginWithCredentials,
       signOut,
       clearNotice,
     ],

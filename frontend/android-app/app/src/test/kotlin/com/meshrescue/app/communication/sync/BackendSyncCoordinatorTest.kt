@@ -253,6 +253,25 @@ class BackendSyncCoordinatorTest {
           syncFlow.value = backendSync.toMap()
           return 1
         }
+
+        override suspend fun resetAuthBlockedRetries(nowEpochMs: Long): Int =
+          synchronized(this) {
+            var count = 0
+            for ((id, cur) in backendSync.toMap()) {
+              if (cur.syncState == BackendSyncState.RETRY_PENDING.name &&
+                (cur.lastHttpStatus == 401 || cur.lastHttpStatus == 403)
+              ) {
+                backendSync[id] =
+                  cur.copy(
+                    nextRetryAtEpochMs = nowEpochMs,
+                    updatedAtEpochMs = nowEpochMs,
+                  )
+                count++
+              }
+            }
+            if (count > 0) syncFlow.value = backendSync.toMap()
+            count
+          }
       }
   }
 

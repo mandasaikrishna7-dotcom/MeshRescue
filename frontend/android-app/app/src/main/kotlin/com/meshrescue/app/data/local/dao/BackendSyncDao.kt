@@ -81,6 +81,17 @@ interface BackendSyncDao {
     attemptAtEpochMs: Long,
   ): Int
 
+  @Query(
+    """
+    UPDATE backend_sync_records
+    SET next_retry_at_epoch_ms = :nowEpochMs,
+        updated_at_epoch_ms = :nowEpochMs
+    WHERE sync_state = 'RETRY_PENDING'
+      AND last_http_status IN (401, 403)
+    """,
+  )
+  suspend fun resetAuthBlockedRetries(nowEpochMs: Long): Int
+
   @Insert(onConflict = OnConflictStrategy.IGNORE)
   suspend fun insertIfAbsent(entity: BackendSyncEntity): Long
 

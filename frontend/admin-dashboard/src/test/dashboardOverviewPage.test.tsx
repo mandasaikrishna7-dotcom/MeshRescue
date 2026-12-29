@@ -3,19 +3,27 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../context/AuthContext";
 import { DashboardOverviewPage } from "../pages/DashboardOverviewPage";
-import { makeTestJwt } from "./testHelpers";
+import { seedOperatorSession } from "./testHelpers";
 
 describe("DashboardOverviewPage", () => {
   it("renders metrics exclusively from backend API responses and zero fake emergencies", async () => {
-    const token = makeTestJwt({
-      sub: "admin-1",
-      role: "ADMIN",
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    });
-    window.sessionStorage.setItem("meshrescue.admin.bearerToken", token);
+    seedOperatorSession("ADMIN");
 
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/auth/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userId: "11111111-1111-4111-8111-111111111111",
+              email: "admin@meshrescue.org",
+              role: "ADMIN",
+              enabled: true,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
       if (url.endsWith("/api/v1/health")) {
         return Promise.resolve(
           new Response(
@@ -100,12 +108,7 @@ describe("DashboardOverviewPage", () => {
   });
 
   it("shows honest Unavailable metrics when backend endpoints fail instead of zeroed fake numbers", async () => {
-    const token = makeTestJwt({
-      sub: "admin-1",
-      role: "ADMIN",
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    });
-    window.sessionStorage.setItem("meshrescue.admin.bearerToken", token);
+    seedOperatorSession("ADMIN");
 
     const fetchMock = vi.fn().mockRejectedValue(new TypeError("Connection refused"));
 

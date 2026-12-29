@@ -6,5 +6,6 @@ public record HealthResponse(
         String status,
         String service,
         boolean offlineFirstPrimary,
+        String database,
         Instant timestamp) {
 }

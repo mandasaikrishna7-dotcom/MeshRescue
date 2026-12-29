@@ -10,25 +10,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.meshrescue.app.communication.sync.BackendGatewayAuthManager
 import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSpacing
@@ -47,13 +57,15 @@ fun SettingsRouteScreen(
   showBackButton: Boolean,
   onBackClick: () -> Unit,
   modifier: Modifier = Modifier,
-  viewModel: SettingsViewModel = viewModel { SettingsViewModel(sessionRepository) },
+  gatewayAuthManager: BackendGatewayAuthManager? = null,
+  viewModel: SettingsViewModel =
+    viewModel { SettingsViewModel(sessionRepository, gatewayAuthManager) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   Column(modifier = modifier) {
     MeshTopAppBar(
       title = "Settings & Network",
-      subtitle = "Role preview & offline architecture status",
+      subtitle = "Offline mesh, gateway sync & role preview",
       showBackButton = showBackButton,
       onBackClick = onBackClick,
     )
@@ -61,6 +73,11 @@ fun SettingsRouteScreen(
       uiState = uiState,
       highlightNetworkSection = highlightNetworkSection,
       onRoleSelected = viewModel::onRoleSelected,
+      onSaveBackendUrl = viewModel::onSaveBackendUrl,
+      onCheckBackendHealth = viewModel::onCheckBackendHealth,
+      onSignInBackend = viewModel::onSignInBackend,
+      onRegisterCitizenBackend = viewModel::onRegisterCitizenBackend,
+      onSignOutBackend = viewModel::onSignOutBackend,
     )
   }
 }
@@ -71,6 +88,11 @@ internal fun SettingsScreen(
   highlightNetworkSection: Boolean,
   onRoleSelected: (UserRole) -> Unit,
   modifier: Modifier = Modifier,
+  onSaveBackendUrl: (String) -> Unit = {},
+  onCheckBackendHealth: () -> Unit = {},
+  onSignInBackend: (String, String) -> Unit = { _, _ -> },
+  onRegisterCitizenBackend: (String, String) -> Unit = { _, _ -> },
+  onSignOutBackend: () -> Unit = {},
 ) {
   val colors = MeshTheme.colors
 
@@ -123,11 +145,32 @@ internal fun SettingsScreen(
         )
         DisabledTransportRow(
           title = "Backend Auto-Sync (Gateway API)",
-          subtitle = "Offline mode — gateway upload server not configured",
+          subtitle =
+            when {
+              uiState.gateway.baseUrl.isBlank() ->
+                "Offline mode — gateway URL not configured (offline SOS still saved & meshed)"
+              uiState.gateway.isTokenExpired ->
+                "Session expired — sign in again to resume syncing pending SOS records"
+              !uiState.gateway.isAuthenticated ->
+                "Gateway configured (${uiState.gateway.baseUrl}) — sign in required to sync"
+              else ->
+                "Authenticated (${uiState.gateway.accountRole ?: "USER"}) — syncs when online"
+            },
           checked = uiState.backgroundSyncEnabled,
         )
       }
     }
+
+    Spacer(modifier = Modifier.height(MeshSpacing.lg))
+
+    BackendGatewaySectionCard(
+      uiState = uiState,
+      onSaveBackendUrl = onSaveBackendUrl,
+      onCheckBackendHealth = onCheckBackendHealth,
+      onSignInBackend = onSignInBackend,
+      onRegisterCitizenBackend = onRegisterCitizenBackend,
+      onSignOutBackend = onSignOutBackend,
+    )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
 
@@ -225,6 +268,174 @@ internal fun SettingsScreen(
     }
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
+  }
+}
+
+@Composable
+private fun BackendGatewaySectionCard(
+  uiState: SettingsUiState,
+  onSaveBackendUrl: (String) -> Unit,
+  onCheckBackendHealth: () -> Unit,
+  onSignInBackend: (String, String) -> Unit,
+  onRegisterCitizenBackend: (String, String) -> Unit,
+  onSignOutBackend: () -> Unit,
+) {
+  val colors = MeshTheme.colors
+  val gateway = uiState.gateway
+  var urlInput by rememberSaveable { mutableStateOf(gateway.baseUrl) }
+  var emailInput by rememberSaveable { mutableStateOf("") }
+  var passwordInput by rememberSaveable { mutableStateOf("") }
+
+  LaunchedEffect(gateway.baseUrl) {
+    if (urlInput.isBlank() && gateway.baseUrl.isNotBlank()) {
+      urlInput = gateway.baseUrl
+    }
+  }
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(MeshRadius.md),
+    colors = CardDefaults.cardColors(containerColor = colors.surface),
+    border = BorderStroke(1.dp, colors.borderSubtle),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(MeshSpacing.lg),
+      verticalArrangement = Arrangement.spacedBy(MeshSpacing.md),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "Backend Gateway Sync & Auth",
+          style = MaterialTheme.typography.titleMedium,
+          color = colors.textPrimary,
+        )
+        MeshStatusPill(
+          text =
+            when {
+              gateway.isAuthenticated -> "Authenticated"
+              gateway.isTokenExpired -> "Token Expired"
+              else -> "Not Signed In"
+            },
+          tone =
+            when {
+              gateway.isAuthenticated -> StatusTone.SAFE
+              gateway.isTokenExpired -> StatusTone.WARNING
+              else -> StatusTone.MUTED
+            },
+        )
+      }
+
+      Text(
+        text =
+          "Optional internet sync to backend/rescue-api. Local SOS creation and BLE/Wi-Fi Direct mesh operate identically when signed out or offline.",
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+      )
+
+      OutlinedTextField(
+        value = urlInput,
+        onValueChange = { urlInput = it },
+        label = { Text("Gateway Base URL (e.g. http://10.0.2.2:8080)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+
+      Row(horizontalArrangement = Arrangement.spacedBy(MeshSpacing.sm)) {
+        Button(
+          onClick = { onSaveBackendUrl(urlInput) },
+          enabled = !gateway.isWorking,
+          colors = ButtonDefaults.buttonColors(containerColor = colors.safeTeal),
+        ) {
+          Text("Save URL")
+        }
+        OutlinedButton(
+          onClick = onCheckBackendHealth,
+          enabled = !gateway.isWorking && gateway.baseUrl.isNotBlank(),
+        ) {
+          Text("Check Health")
+        }
+      }
+
+      gateway.healthSummary?.let { healthText ->
+        Text(
+          text = "Gateway health: $healthText",
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.textSecondary,
+        )
+      }
+
+      HorizontalDivider(color = colors.borderSubtle)
+
+      if (gateway.isAuthenticated) {
+        Text(
+          text =
+            "Signed in: ${gateway.accountEmail ?: "Authenticated account"} (${gateway.accountRole ?: "USER"}). Credentials stored encrypted in Android Keystore.",
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.textPrimary,
+        )
+        OutlinedButton(
+          onClick = onSignOutBackend,
+          enabled = !gateway.isWorking,
+        ) {
+          Text("Sign Out of Gateway")
+        }
+      } else {
+        OutlinedTextField(
+          value = emailInput,
+          onValueChange = { emailInput = it },
+          label = { Text("Backend Account Email") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = passwordInput,
+          onValueChange = { passwordInput = it },
+          label = { Text("Password (min 8 chars for Citizen registration)") },
+          singleLine = true,
+          visualTransformation = PasswordVisualTransformation(),
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(MeshSpacing.sm)) {
+          Button(
+            onClick = {
+              onSignInBackend(emailInput, passwordInput)
+              passwordInput = ""
+            },
+            enabled = !gateway.isWorking,
+            colors = ButtonDefaults.buttonColors(containerColor = colors.safeTeal),
+          ) {
+            Text(if (gateway.isWorking) "Working..." else "Sign In")
+          }
+          OutlinedButton(
+            onClick = {
+              onRegisterCitizenBackend(emailInput, passwordInput)
+              passwordInput = ""
+            },
+            enabled = !gateway.isWorking,
+          ) {
+            Text("Register Citizen")
+          }
+        }
+      }
+
+      gateway.errorMessage?.let { err ->
+        Text(
+          text = err,
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.emergencyRed,
+        )
+      }
+      gateway.statusMessage?.let { status ->
+        Text(
+          text = status,
+          style = MaterialTheme.typography.bodySmall,
+          color = colors.safeTeal,
+        )
+      }
+    }
   }
 }
 

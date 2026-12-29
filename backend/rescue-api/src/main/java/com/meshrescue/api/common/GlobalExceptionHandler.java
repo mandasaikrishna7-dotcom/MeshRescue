@@ -1,5 +1,6 @@
 package com.meshrescue.api.common;
 
+import com.meshrescue.api.common.AuthenticationFailedException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.time.Clock;
@@ -58,6 +59,12 @@ public class GlobalExceptionHandler {
                 ? ex.getMessage()
                 : "Malformed request payload or parameter";
         return build(HttpStatus.BAD_REQUEST, message, request.getRequestURI(), List.of());
+    }
+
+    @ExceptionHandler(AuthenticationFailedException.class)
+    public ResponseEntity<ApiErrorResponse> handleAuthenticationFailed(
+            AuthenticationFailedException ex, HttpServletRequest request) {
+        return build(HttpStatus.UNAUTHORIZED, ex.getMessage(), request.getRequestURI(), List.of());
     }
 
     @ExceptionHandler(ResourceNotFoundException.class)

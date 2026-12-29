@@ -9,6 +9,7 @@ import { EmergencyDetailPage } from "./pages/EmergencyDetailPage";
 import { LoginPage } from "./pages/LoginPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { UserManagementPage } from "./pages/UserManagementPage";
 
 export const AppRoutes: React.FC = () => (
   <AppShell>
@@ -34,6 +35,14 @@ export const AppRoutes: React.FC = () => (
         element={
           <ProtectedRoute>
             <EmergencyDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/users"
+        element={
+          <ProtectedRoute allowedRoles={["ADMIN"]}>
+            <UserManagementPage />
           </ProtectedRoute>
         }
       />

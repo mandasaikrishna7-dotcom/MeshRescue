@@ -38,9 +38,12 @@ import com.meshrescue.app.communication.messaging.UnprovisionedResponderCredenti
 import com.meshrescue.app.communication.messaging.VolunteerMissionCoordinator
 import com.meshrescue.app.communication.sync.AndroidInternetConnectivityObserver
 import com.meshrescue.app.communication.sync.AndroidKeystoreAuthTokenStore
+import com.meshrescue.app.communication.sync.BackendAuthApiClient
+import com.meshrescue.app.communication.sync.BackendGatewayAuthManager
 import com.meshrescue.app.communication.sync.BackendSyncApiClient
 import com.meshrescue.app.communication.sync.BackendSyncCoordinator
 import com.meshrescue.app.communication.sync.BackendSyncScheduler
+import com.meshrescue.app.communication.sync.HttpBackendAuthApiClient
 import com.meshrescue.app.communication.sync.HttpBackendSyncApiClient
 import com.meshrescue.app.communication.sync.SharedPrefsBackendBaseUrlStore
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectBackend
@@ -343,6 +346,22 @@ class AppContainer(context: Context) {
 
   val backendSyncScheduler: BackendSyncScheduler by lazy {
     BackendSyncScheduler(appContext)
+  }
+
+  val backendAuthApiClient: BackendAuthApiClient by lazy {
+    HttpBackendAuthApiClient(
+      baseUrlProvider = { backendBaseUrlStore.getBaseUrl() },
+    )
+  }
+
+  val backendGatewayAuthManager: BackendGatewayAuthManager by lazy {
+    BackendGatewayAuthManager(
+      baseUrlStore = backendBaseUrlStore,
+      tokenStore = backendAuthTokenStore,
+      authApiClient = backendAuthApiClient,
+      onAuthenticationReady = { backendSyncCoordinator.onAuthenticationRestored() },
+      scheduleBackgroundSync = { backendSyncScheduler.scheduleSync() },
+    )
   }
 
   val sosSubmissionCoordinator: SosSubmissionCoordinator by lazy {

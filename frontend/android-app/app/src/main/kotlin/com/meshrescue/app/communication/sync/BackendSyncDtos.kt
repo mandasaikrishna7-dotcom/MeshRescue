@@ -49,3 +49,29 @@ data class BackendApiErrorDto(
   val error: String? = null,
   val message: String? = null,
 )
+
+@Serializable
+data class BackendAuthCredentialsRequestDto(
+  val email: String,
+  val password: String,
+)
+
+@Serializable
+data class BackendAuthTokenResponseDto(
+  val accessToken: String,
+  val tokenType: String,
+  val expiresInSeconds: Long,
+  val expiresAt: String,
+  val userId: String,
+  val email: String,
+  val role: String,
+)
+
+@Serializable
+data class BackendHealthResponseDto(
+  val status: String,
+  val service: String,
+  val offlineFirstPrimary: Boolean = true,
+  val database: String? = null,
+  val timestamp: String? = null,
+)

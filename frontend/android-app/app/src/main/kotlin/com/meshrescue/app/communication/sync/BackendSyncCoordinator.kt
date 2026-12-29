@@ -56,6 +56,10 @@ class BackendSyncCoordinator(
 
   suspend fun hasPendingWork(): Boolean = backendSyncDao.countPendingWork() > 0
 
+  suspend fun onAuthenticationRestored() {
+    backendSyncDao.resetAuthBlockedRetries(clock())
+  }
+
   suspend fun synchronizePending(): BackendSyncBatchResult =
     executionMutex.withLock {
       val now = clock()

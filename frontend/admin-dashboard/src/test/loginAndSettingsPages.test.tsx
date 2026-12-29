@@ -5,10 +5,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "../context/AuthContext";
 import { LoginPage } from "../pages/LoginPage";
 import { SettingsPage } from "../pages/SettingsPage";
-import { makeTestJwt } from "./testHelpers";
 
 describe("LoginPage and SettingsPage", () => {
-  it("clearly communicates missing password auth endpoint and verifies token submission on LoginPage", async () => {
+  it("authenticates against POST /api/v1/auth/login on LoginPage and navigates on success", async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/v1/health")) {
@@ -18,7 +17,24 @@ describe("LoginPage and SettingsPage", () => {
               status: "UP",
               service: "meshrescue-rescue-api",
               offlineFirstPrimary: true,
+              database: "UP",
               timestamp: "2026-12-29T18:00:00Z",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/api/v1/auth/login")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              accessToken: "verified-admin-jwt",
+              tokenType: "Bearer",
+              expiresInSeconds: 3600,
+              expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+              userId: "11111111-1111-4111-8111-111111111111",
+              email: "dispatch-admin@meshrescue.org",
+              role: "ADMIN",
             }),
             { status: 200 },
           ),
@@ -26,7 +42,12 @@ describe("LoginPage and SettingsPage", () => {
       }
       return Promise.resolve(
         new Response(
-          JSON.stringify({ content: [], page: 0, size: 1, totalElements: 0, totalPages: 0 }),
+          JSON.stringify({
+            userId: "11111111-1111-4111-8111-111111111111",
+            email: "dispatch-admin@meshrescue.org",
+            role: "ADMIN",
+            enabled: true,
+          }),
           { status: 200 },
         ),
       );
@@ -43,21 +64,14 @@ describe("LoginPage and SettingsPage", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen.getByText(/Interactive Password Login Endpoint Not Configured/i),
-    ).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText("meshrescue-rescue-api")).toBeInTheDocument();
     });
 
     const user = userEvent.setup();
-    const validToken = makeTestJwt({
-      sub: "dispatch-admin",
-      role: "ADMIN",
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    });
-    await user.type(screen.getByLabelText(/Signed Operator Bearer JWT/i), validToken);
-    await user.click(screen.getByRole("button", { name: /Verify token & open dashboard/i }));
+    await user.type(screen.getByLabelText(/Operator Email/i), "dispatch-admin@meshrescue.org");
+    await user.type(screen.getByLabelText(/Password/i), "ValidOperatorPass!1");
+    await user.click(screen.getByRole("button", { name: /^Sign in$/i }));
 
     await waitFor(() => {
       expect(screen.getByText("Dashboard Reached")).toBeInTheDocument();
@@ -71,6 +85,7 @@ describe("LoginPage and SettingsPage", () => {
           status: "UP",
           service: "meshrescue-rescue-api",
           offlineFirstPrimary: true,
+          database: "UP",
           timestamp: "2026-12-29T18:15:00Z",
         }),
         { status: 200 },

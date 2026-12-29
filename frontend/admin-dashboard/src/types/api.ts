@@ -17,7 +17,36 @@ export interface HealthResponse {
   status: string;
   service: string;
   offlineFirstPrimary: boolean;
+  database?: string;
   timestamp: string;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface AuthTokenResponse {
+  accessToken: string;
+  tokenType: string;
+  expiresInSeconds: number;
+  expiresAt: string;
+  userId: string;
+  email: string;
+  role: UserRole;
+}
+
+export interface UserProfileResponse {
+  userId: string | null;
+  email: string;
+  role: UserRole;
+  enabled: boolean;
+}
+
+export interface CreateUserRequest {
+  email: string;
+  password: string;
+  role: UserRole;
 }
 
 export interface EmergencyRecordResponse {

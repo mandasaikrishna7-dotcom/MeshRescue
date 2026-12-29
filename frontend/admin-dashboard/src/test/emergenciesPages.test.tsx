@@ -5,19 +5,27 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { AuthProvider } from "../context/AuthContext";
 import { EmergenciesListPage } from "../pages/EmergenciesListPage";
 import { EmergencyDetailPage } from "../pages/EmergencyDetailPage";
-import { makeTestJwt } from "./testHelpers";
+import { seedOperatorSession } from "./testHelpers";
 
 describe("EmergenciesListPage and EmergencyDetailPage", () => {
   it("applies severity and category filters to GET /api/v1/emergencies", async () => {
-    const token = makeTestJwt({
-      sub: "volunteer-1",
-      role: "VOLUNTEER",
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    });
-    window.sessionStorage.setItem("meshrescue.admin.bearerToken", token);
+    seedOperatorSession("VOLUNTEER");
 
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.endsWith("/api/v1/auth/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userId: "11111111-1111-4111-8111-111111111111",
+              email: "volunteer@meshrescue.org",
+              role: "VOLUNTEER",
+              enabled: true,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
       if (url.includes("severity=HIGH")) {
         return Promise.resolve(
           new Response(
@@ -79,12 +87,7 @@ describe("EmergenciesListPage and EmergencyDetailPage", () => {
   });
 
   it("loads EmergencyRecordResponse and SyncStatusResponse on EmergencyDetailPage", async () => {
-    const token = makeTestJwt({
-      sub: "admin-1",
-      role: "ADMIN",
-      exp: Math.floor(Date.now() / 1000) + 3600,
-    });
-    window.sessionStorage.setItem("meshrescue.admin.bearerToken", token);
+    seedOperatorSession("ADMIN");
 
     const recordId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
     const originMessageId = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";

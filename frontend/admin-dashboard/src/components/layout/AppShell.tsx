@@ -9,6 +9,7 @@ import {
   Menu,
   Settings,
   ShieldCheck,
+  UserPlus,
   X,
 } from "lucide-react";
 import { describeApiTarget } from "../../config/runtimeConfig";
@@ -16,6 +17,7 @@ import { useAuth } from "../../context/AuthContext";
 
 interface HealthProbeState {
   status: "checking" | "up" | "unreachable";
+  database: string | null;
   serviceName: string | null;
 }
 
@@ -23,7 +25,8 @@ const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string }> =
   { match: (p) => p === "/", title: "Operations Overview" },
   { match: (p) => p === "/emergencies", title: "Emergency Requests" },
   { match: (p) => p.startsWith("/emergencies/"), title: "Emergency Record Detail" },
-  { match: (p) => p === "/login", title: "Operator Authentication" },
+  { match: (p) => p === "/users", title: "User Provisioning" },
+  { match: (p) => p === "/login", title: "Operator Sign In" },
   { match: (p) => p === "/settings", title: "API & Gateway Settings" },
 ];
 
@@ -32,6 +35,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [health, setHealth] = useState<HealthProbeState>({
     status: "checking",
+    database: null,
     serviceName: null,
   });
   const location = useLocation();
@@ -52,6 +56,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       .then((res) => {
         setHealth({
           status: res.status === "UP" ? "up" : "unreachable",
+          database: res.database ?? null,
           serviceName: res.service,
         });
       })
@@ -59,7 +64,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         if (error instanceof DOMException && error.name === "AbortError") {
           return;
         }
-        setHealth({ status: "unreachable", serviceName: null });
+        setHealth({ status: "unreachable", database: null, serviceName: null });
       });
     return () => controller.abort();
   }, [apiClient, apiBaseUrl]);
@@ -114,9 +119,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <AlertOctagon size={18} aria-hidden="true" />
             <span>Emergency Requests</span>
           </NavLink>
+          {isAuthenticated && session?.role === "ADMIN" ? (
+            <NavLink
+              to="/users"
+              className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}
+            >
+              <UserPlus size={18} aria-hidden="true" />
+              <span>User Provisioning</span>
+            </NavLink>
+          ) : null}
           <NavLink to="/login" className={({ isActive }) => `nav-link ${isActive ? "active" : ""}`}>
             <Lock size={18} aria-hidden="true" />
-            <span>Operator Auth</span>
+            <span>Sign In</span>
           </NavLink>
           <NavLink
             to="/settings"
@@ -160,11 +174,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     ? "badge-blue"
                     : "badge-red"
               }`}
-              title={health.serviceName ?? "Backend health status"}
+              title={
+                health.serviceName
+                  ? `${health.serviceName} (DB: ${health.database ?? "unknown"})`
+                  : "Backend health status"
+              }
             >
               <Activity size={14} aria-hidden="true" />
               {health.status === "up"
-                ? "API UP"
+                ? `API UP${health.database ? ` · DB ${health.database}` : ""}`
                 : health.status === "checking"
                   ? "API Checking"
                   : "API Unreachable"}
@@ -174,8 +192,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <>
                 <span className="badge badge-blue">
                   <ShieldCheck size={14} aria-hidden="true" />
-                  {session.claims.subject ?? "Operator"}
-                  {session.claims.role ? ` (${session.claims.role})` : ""}
+                  {session.email} ({session.role})
                 </span>
                 <button
                   type="button"

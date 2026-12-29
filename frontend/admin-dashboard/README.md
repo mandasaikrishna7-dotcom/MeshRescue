@@ -12,12 +12,15 @@ Web operations dashboard for the offline-first MeshRescue disaster response plat
 
 This dashboard strictly uses only existing `backend/rescue-api` endpoints:
 
-- `GET /api/v1/health` (public)
+- `GET /api/v1/health` (public, includes database readiness)
+- `POST /api/v1/auth/login` (public email/password authentication returning Bearer JWT)
+- `GET /api/v1/auth/me` (authenticated principal inspection)
+- `POST /api/v1/auth/users` (authenticated `ADMIN` account provisioning)
 - `GET /api/v1/emergencies` (authenticated `VOLUNTEER` or `ADMIN` JWT)
 - `GET /api/v1/emergencies/{id}` (authenticated `VOLUNTEER` or `ADMIN` JWT)
 - `GET /api/v1/sync/status/{messageId}` (authenticated `CITIZEN`, `VOLUNTEER`, or `ADMIN` JWT)
 
-> **Authentication note:** `backend/rescue-api` currently uses stateless Bearer JWT authentication without a username/password login endpoint (`/api/v1/auth/login` is not implemented). The Login page provides an Operator Bearer JWT session workflow that validates tokens directly against `GET /api/v1/emergencies?page=0&size=1` and never invents credentials or tokens.
+> **Authentication:** The Login page authenticates operators (`VOLUNTEER` or `ADMIN`) against `POST /api/v1/auth/login` and stores session credentials only in `sessionStorage`, revalidating via `GET /api/v1/auth/me` and enforcing expiry automatically.
 
 ## Project Structure
 

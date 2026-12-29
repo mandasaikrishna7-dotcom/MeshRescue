@@ -47,6 +47,7 @@ class BackendSyncWorkerAndroidTest {
             override suspend fun insertIfAbsent(entity: BackendSyncEntity) = 1L
             override suspend fun upsert(entity: BackendSyncEntity) = Unit
             override suspend fun deleteByEmergencyId(emergencyRequestId: String) = 0
+            override suspend fun resetAuthBlockedRetries(nowEpochMs: Long) = 0
           },
         transactionRunner =
           object : DatabaseTransactionRunner {
@@ -79,5 +80,40 @@ class BackendSyncWorkerAndroidTest {
 
     val result = worker.doWork()
     assertEquals(ListenableWorker.Result.success(), result)
+  }
+
+  @Test
+  fun keystoreAuthTokenStore_encryptsPersistsDetectsExpiryAndClears() = runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    var currentMs = 1_000_000L
+    val store =
+      AndroidKeystoreAuthTokenStore(
+        context = context,
+        prefsName = "test_meshrescue_auth_prefs",
+        keyAlias = "test_meshrescue_auth_key_v1",
+        clock = { currentMs },
+      )
+    store.clearToken()
+
+    assertEquals(BackendAuthState.Missing(), store.getValidBearerToken())
+
+    store.saveToken(
+      bearerToken = "jwt-token-sample",
+      expiresAtEpochMs = 1_060_000L,
+      accountEmail = "citizen@meshrescue.org",
+      accountRole = "CITIZEN",
+    )
+
+    val validState = store.getValidBearerToken() as BackendAuthState.Authenticated
+    assertEquals("jwt-token-sample", validState.bearerToken)
+    assertEquals("citizen@meshrescue.org", store.getAccountEmail())
+    assertEquals("CITIZEN", store.getAccountRole())
+
+    currentMs = 1_060_000L
+    assertEquals(BackendAuthState.Expired(1_060_000L), store.getValidBearerToken())
+
+    store.clearToken()
+    assertEquals(BackendAuthState.Missing(), store.getValidBearerToken())
+    assertEquals(null, store.getAccountEmail())
   }
 }

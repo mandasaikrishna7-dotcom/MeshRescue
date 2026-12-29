@@ -139,6 +139,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
           entry<SettingsRoute> { route ->
             SettingsRouteScreen(
               sessionRepository = appContainer.sessionStateRepository,
+              gatewayAuthManager = appContainer.backendGatewayAuthManager,
               highlightNetworkSection = route.highlightNetworkSection,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },

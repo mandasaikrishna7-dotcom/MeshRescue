@@ -165,6 +165,10 @@ export const SettingsPage: React.FC = () => {
               <span className="kv-value">{health.status}</span>
             </div>
             <div className="kv-item">
+              <span className="kv-label">Database</span>
+              <span className="kv-value">{health.database ?? "—"}</span>
+            </div>
+            <div className="kv-item">
               <span className="kv-label">Service</span>
               <span className="kv-value mono">{health.service}</span>
             </div>

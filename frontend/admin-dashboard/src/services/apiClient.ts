@@ -1,17 +1,22 @@
 import { buildApiUrl, getStoredApiBaseUrl } from "../config/runtimeConfig";
 import type {
   ApiErrorResponse,
+  AuthTokenResponse,
+  CreateUserRequest,
   EmergencyListParams,
   EmergencyRecordResponse,
   HealthResponse,
+  LoginRequest,
   PagedEmergencyResponse,
   SyncStatusResponse,
+  UserProfileResponse,
 } from "../types/api";
 
 export type ApiErrorKind =
   | "unauthorized"
   | "forbidden"
   | "not_found"
+  | "conflict"
   | "validation"
   | "server_error"
   | "network"
@@ -50,6 +55,7 @@ function classifyHttpStatus(status: number): ApiErrorKind {
   if (status === 401) return "unauthorized";
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
+  if (status === 409) return "conflict";
   if (status >= 400 && status < 500) return "validation";
   return "server_error";
 }
@@ -73,7 +79,41 @@ export class RescueApiClient {
 
   async getHealth(signal?: AbortSignal): Promise<HealthResponse> {
     return this.request<HealthResponse>("/api/v1/health", {
+      method: "GET",
       authenticated: false,
+      signal,
+    });
+  }
+
+  async login(credentials: LoginRequest, signal?: AbortSignal): Promise<AuthTokenResponse> {
+    return this.request<AuthTokenResponse>("/api/v1/auth/login", {
+      method: "POST",
+      authenticated: false,
+      body: credentials,
+      signal,
+    });
+  }
+
+  async getCurrentUser(
+    signal?: AbortSignal,
+    tokenOverride?: string,
+  ): Promise<UserProfileResponse> {
+    return this.request<UserProfileResponse>("/api/v1/auth/me", {
+      method: "GET",
+      authenticated: true,
+      signal,
+      tokenOverride,
+    });
+  }
+
+  async createUser(
+    request: CreateUserRequest,
+    signal?: AbortSignal,
+  ): Promise<UserProfileResponse> {
+    return this.request<UserProfileResponse>("/api/v1/auth/users", {
+      method: "POST",
+      authenticated: true,
+      body: request,
       signal,
     });
   }
@@ -92,6 +132,7 @@ export class RescueApiClient {
     const qs = query.toString();
     const path = qs ? `/api/v1/emergencies?${qs}` : "/api/v1/emergencies";
     return this.request<PagedEmergencyResponse>(path, {
+      method: "GET",
       authenticated: true,
       signal,
       tokenOverride,
@@ -100,6 +141,7 @@ export class RescueApiClient {
 
   async getEmergencyById(id: string, signal?: AbortSignal): Promise<EmergencyRecordResponse> {
     return this.request<EmergencyRecordResponse>(`/api/v1/emergencies/${encodeURIComponent(id)}`, {
+      method: "GET",
       authenticated: true,
       signal,
     });
@@ -109,6 +151,7 @@ export class RescueApiClient {
     return this.request<SyncStatusResponse>(
       `/api/v1/sync/status/${encodeURIComponent(messageId)}`,
       {
+        method: "GET",
         authenticated: true,
         signal,
       },
@@ -118,7 +161,9 @@ export class RescueApiClient {
   private async request<T>(
     path: string,
     options: {
+      method: "GET" | "POST";
       authenticated: boolean;
+      body?: unknown;
       signal?: AbortSignal;
       tokenOverride?: string;
     },
@@ -128,12 +173,16 @@ export class RescueApiClient {
       Accept: "application/json",
     };
 
+    if (options.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+
     if (options.authenticated) {
       const token = (options.tokenOverride ?? this.tokenProvider() ?? "").trim();
       if (!token) {
         throw new ApiClientError(
           "unauthorized",
-          "Operator bearer token is required for this endpoint.",
+          "Operator authentication is required for this endpoint.",
           401,
           path,
         );
@@ -144,8 +193,9 @@ export class RescueApiClient {
     let response: Response;
     try {
       response = await this.fetchImpl(url, {
-        method: "GET",
+        method: options.method,
         headers,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
         signal: options.signal,
       });
     } catch (error) {
@@ -178,7 +228,7 @@ export class RescueApiClient {
 
     if (!response.ok) {
       const kind = classifyHttpStatus(response.status);
-      if (kind === "unauthorized" && !options.tokenOverride) {
+      if (kind === "unauthorized" && options.authenticated && !options.tokenOverride) {
         this.onUnauthorized?.();
       }
       const apiError = isRecord(parsedJson)
@@ -186,12 +236,14 @@ export class RescueApiClient {
         : undefined;
       const fallbackMessage =
         kind === "unauthorized"
-          ? "Authentication required or bearer token rejected by backend (401)."
+          ? "Invalid credentials or expired session (401)."
           : kind === "forbidden"
-            ? "Access denied (403). VOLUNTEER or ADMIN role is required."
+            ? "Access denied (403). Required operator role missing."
             : kind === "not_found"
               ? "Requested resource was not found on the backend (404)."
-              : `Backend request failed with HTTP ${response.status}.`;
+              : kind === "conflict"
+                ? "Resource conflict reported by backend (409)."
+                : `Backend request failed with HTTP ${response.status}.`;
       throw new ApiClientError(
         kind,
         typeof apiError?.message === "string" && apiError.message.trim() !== ""

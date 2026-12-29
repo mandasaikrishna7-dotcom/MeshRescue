@@ -141,7 +141,7 @@ export const DashboardOverviewPage: React.FC = () => {
           value={state.health.data ? state.health.data.status : null}
           subtext={
             state.health.data
-              ? `${state.health.data.service} · ${formatUtcTimestamp(state.health.data.timestamp)}`
+              ? `${state.health.data.service}${state.health.data.database ? ` · DB ${state.health.data.database}` : ""} · ${formatUtcTimestamp(state.health.data.timestamp)}`
               : undefined
           }
           loading={state.health.loading}
