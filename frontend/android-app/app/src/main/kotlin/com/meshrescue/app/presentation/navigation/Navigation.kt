@@ -7,8 +7,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
+import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.meshrescue.app.core.designsystem.MeshTheme
 import com.meshrescue.app.meshRescueContainer
@@ -50,6 +52,11 @@ fun MainNavigation(modifier: Modifier = Modifier) {
     NavDisplay(
       backStack = backStack,
       onBack = { MeshBackStackOps.navigateBack(backStack) },
+      entryDecorators =
+        listOf(
+          rememberSaveableStateHolderNavEntryDecorator(),
+          rememberViewModelStoreNavEntryDecorator(),
+        ),
       modifier = Modifier.fillMaxSize().padding(innerPadding),
       entryProvider =
         entryProvider {
@@ -57,6 +64,7 @@ fun MainNavigation(modifier: Modifier = Modifier) {
             DashboardRouteScreen(
               emergencyRepository = appContainer.emergencyRepository,
               sessionRepository = appContainer.sessionStateRepository,
+              diagnosticsFlow = appContainer.meshDiagnosticsMonitor.observe(),
               onSosClick = {
                 MeshBackStackOps.openRoute(backStack, EmergencyRoute(isSosPreset = true))
               },
@@ -81,9 +89,13 @@ fun MainNavigation(modifier: Modifier = Modifier) {
           entry<EmergencyRoute> { route ->
             EmergencyRouteScreen(
               emergencyRepository = appContainer.emergencyRepository,
+              sosSubmissionCoordinator = appContainer.sosSubmissionCoordinator,
               isSosPreset = route.isSosPreset,
               showBackButton = canNavigateBack,
               onBackClick = { MeshBackStackOps.navigateBack(backStack) },
+              onReturnToDashboardClick = {
+                MeshBackStackOps.selectTopLevel(backStack, TopLevelDestination.HOME)
+              },
               onViewRequestsClick = {
                 MeshBackStackOps.openRoute(backStack, RequestsRoute)
               },

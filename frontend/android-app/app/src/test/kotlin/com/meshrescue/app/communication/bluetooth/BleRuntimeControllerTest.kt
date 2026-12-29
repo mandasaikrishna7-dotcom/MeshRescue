@@ -36,6 +36,7 @@ class BleRuntimeControllerTest {
     val activeCount = AtomicInteger(0)
     val maxActive = AtomicInteger(0)
     val startedRequests = Collections.synchronizedList(mutableListOf<BleAdPowerTier>())
+    val startedPayloads = Collections.synchronizedList(mutableListOf<BleAdvertisementPayload>())
     val startedCallbacks = Collections.synchronizedList(mutableListOf<Pair<Long, BleAdvertiserCallbacks>>())
 
     override fun startAdvertising(
@@ -47,6 +48,7 @@ class BleRuntimeControllerTest {
       val active = activeCount.incrementAndGet()
       maxActive.updateAndGet { maxOf(it, active) }
       startedRequests.add(powerTier)
+      BleAdvertisementCodec.decodeServiceData(serviceData)?.let { startedPayloads.add(it) }
       startedCallbacks.add(generation to callbacks)
       if (failWithErrorCode != null) {
         callbacks.onStartFailure(generation, failWithErrorCode)
@@ -158,6 +160,9 @@ class BleRuntimeControllerTest {
     initialBatteryState: BleBatteryState = BleBatteryState(80, isCharging = false, isPowerSaveMode = false),
     autoFailAdvertiseCode: Int? = null,
     autoSucceedAdvertise: Boolean = true,
+    advertiseSummaryFlow: kotlinx.coroutines.flow.Flow<BleAdvertiseRequest>? = null,
+    cachedSummaryRef: java.util.concurrent.atomic.AtomicReference<BleAdvertiseRequest> =
+      java.util.concurrent.atomic.AtomicReference(BleAdvertiseRequest()),
   ): Harness {
     val clock = AtomicLong(1_000L)
     var sysState = initialSystemState
@@ -239,6 +244,9 @@ class BleRuntimeControllerTest {
         powerPolicy = BlePowerPolicy(),
         batteryStateProvider = { batteryState },
         coroutineScope = scope,
+        advertiseRequestProvider = { cachedSummaryRef.get() },
+        advertiseSummaryFlow = advertiseSummaryFlow,
+        onAdvertiseSummaryUpdated = { summary -> cachedSummaryRef.set(summary) },
       )
 
     return Harness(
@@ -812,5 +820,83 @@ class BleRuntimeControllerTest {
       assertEquals(BleAdvertiserState.Stopped, h.controller.state.value.advertiserState)
       assertEquals(BleScannerState.Stopped, h.controller.state.value.scannerState)
       assertEquals(0, h.peerDiscoveryManager.peers.value.size)
+    }
+
+  @Test
+  fun outboxSummaryRestoration_reconstructsSummaryAfterRestartAndClearsWhenDrained() =
+    runTest(StandardTestDispatcher()) {
+      // Simulate process recreation: in-memory cache is initially empty, while persisted DB flow
+      // emits 1 active CRITICAL outbox summary.
+      val restoredSummary =
+        BleAdvertiseRequest(
+          hasCritical = true,
+          hasPendingRelay = true,
+          inventoryDigest32 = 0x1A2B3C4D,
+          queueCountBucket = 1,
+        )
+      val outboxSummaryFlow = kotlinx.coroutines.flow.MutableStateFlow(restoredSummary)
+      val cachedSummary = java.util.concurrent.atomic.AtomicReference(BleAdvertiseRequest())
+      val h =
+        createHarness(
+          scope = this,
+          advertiseSummaryFlow = outboxSummaryFlow,
+          cachedSummaryRef = cachedSummary,
+        )
+
+      assertTrue(h.controller.startFromPromotedService(BleRuntimeDesiredMode.SOS_URGENT_BURST))
+      runCurrent()
+
+      val restoredPayload = h.advertiserBackend.startedPayloads.last()
+      assertTrue(restoredPayload.hasCritical)
+      assertTrue(restoredPayload.hasPendingRelay)
+      assertEquals(0x1A2B3C4D, restoredPayload.inventoryDigest32)
+      assertEquals(1, restoredPayload.queueCountBucket)
+      assertEquals(restoredSummary, cachedSummary.get())
+
+      // Now simulate all queued outbox items becoming CONFIRMED/EXPIRED -> flags must clear.
+      outboxSummaryFlow.value = BleAdvertiseRequest()
+      runCurrent()
+
+      val clearedPayload = h.advertiserBackend.startedPayloads.last()
+      assertFalse(clearedPayload.hasCritical)
+      assertFalse(clearedPayload.hasPendingRelay)
+      assertEquals(0, clearedPayload.inventoryDigest32)
+      assertEquals(0, clearedPayload.queueCountBucket)
+      assertEquals(BleAdvertiseRequest(), cachedSummary.get())
+
+      h.controller.stop()
+      runCurrent()
+    }
+
+  @Test
+  fun outboxSummaryFlowError_failsSafelyWithoutFabricatedFlags() =
+    runTest(StandardTestDispatcher()) {
+      val failingFlow =
+        kotlinx.coroutines.flow.flow<BleAdvertiseRequest> {
+          throw IllegalStateException("SQLite read error")
+        }
+      val cachedSummary =
+        java.util.concurrent.atomic.AtomicReference(
+          BleAdvertiseRequest(hasCritical = true, hasPendingRelay = true, queueCountBucket = 3, inventoryDigest32 = 99),
+        )
+      val h =
+        createHarness(
+          scope = this,
+          advertiseSummaryFlow = failingFlow,
+          cachedSummaryRef = cachedSummary,
+        )
+
+      assertTrue(h.controller.startFromPromotedService(BleRuntimeDesiredMode.ACTIVE_RELAY))
+      runCurrent()
+
+      // Must fail closed to empty flags, never fabricating SOS urgency.
+      val payload = h.advertiserBackend.startedPayloads.last()
+      assertFalse(payload.hasCritical)
+      assertFalse(payload.hasPendingRelay)
+      assertEquals(0, payload.queueCountBucket)
+      assertEquals(0, payload.inventoryDigest32)
+
+      h.controller.stop()
+      runCurrent()
     }
 }

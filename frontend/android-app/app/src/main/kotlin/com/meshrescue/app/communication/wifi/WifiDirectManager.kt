@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -492,6 +493,8 @@ class WifiDirectManager(
   private var discoveryTimeoutJob: Job? = null
   private var transportJob: Job? = null
   private var autoConnectJob: Job? = null
+  private var pendingSyncRequest: Boolean = false
+  private val autoConnectSyncSignal = MutableStateFlow(0L)
   private var connectInitiationDeferred: CompletableDeferred<Pair<Boolean, Int?>>? = null
   private var groupFormedDeferred: CompletableDeferred<WifiDirectGroupInfo>? = null
 
@@ -660,11 +663,23 @@ class WifiDirectManager(
       launchSystemObserver(gen)
     }
 
+    val wasOpenBefore = synchronized(stateLock) { activeHandle != null }
     val openedNow = ensureChannelAndReadiness(gen, sys)
+    val shouldReplayPending =
+      synchronized(stateLock) {
+        if (openedNow && pendingSyncRequest && isGenerationActiveLocked(gen) && currentLifecycle == WifiDirectLifecycleState.READY) {
+          pendingSyncRequest = false
+          true
+        } else {
+          false
+        }
+      }
     if (autoConnectDiscoveredPeers) {
       launchAutoConnectLoop(gen)
     }
-    if (openedNow && startDiscoveryIfReady && sys.isReadyForDiscovery) {
+    if (shouldReplayPending) {
+      replaySyncNow(gen)
+    } else if (!wasOpenBefore && openedNow && startDiscoveryIfReady && sys.isReadyForDiscovery) {
       discoverPeers()
     }
     return isGenerationActive(gen)
@@ -683,6 +698,52 @@ class WifiDirectManager(
       synchronized(stateLock) { publishStateLocked() }
     }
     return sys
+  }
+
+  /**
+   * Wakes the auto-connect coordinator or starts peer discovery when Wi-Fi Direct is active and
+   * ready (for example after a new urgent SOS is queued in Room). If called while stopped (cold
+   * start) or temporarily unavailable, queues a pending sync request and replays it automatically
+   * as soon as the manager becomes ready.
+   */
+  fun requestSyncNow() {
+    var shouldDiscover = false
+    var shouldSignal = false
+    synchronized(stateLock) {
+      if (isShutDown) return
+      if (!isStarted || currentLifecycle == WifiDirectLifecycleState.PAUSED_UNAVAILABLE || activeHandle == null) {
+        pendingSyncRequest = true
+      } else {
+        pendingSyncRequest = false
+        shouldSignal = true
+        shouldDiscover =
+          peerRegistry.isEmpty() &&
+            currentLifecycle == WifiDirectLifecycleState.READY &&
+            activePeerAddress == null &&
+            activeGroupRole == WifiDirectGroupRole.NONE
+      }
+    }
+    if (shouldSignal) {
+      autoConnectSyncSignal.value = autoConnectSyncSignal.value + 1L
+    }
+    if (shouldDiscover) {
+      discoverPeers()
+    }
+  }
+
+  private fun replaySyncNow(expectedGen: Long) {
+    val shouldDiscover =
+      synchronized(stateLock) {
+        if (!isGenerationActiveLocked(expectedGen) || currentLifecycle != WifiDirectLifecycleState.READY || activeHandle == null) {
+          false
+        } else {
+          peerRegistry.isEmpty() && activePeerAddress == null && activeGroupRole == WifiDirectGroupRole.NONE
+        }
+      }
+    autoConnectSyncSignal.value = autoConnectSyncSignal.value + 1L
+    if (shouldDiscover) {
+      discoverPeers()
+    }
   }
 
   /**
@@ -954,6 +1015,7 @@ class WifiDirectManager(
       activePeerAddress = null
       activeGroupRole = WifiDirectGroupRole.NONE
       localBoundPort = null
+      pendingSyncRequest = false
       verifiedConnectedPeerIds.clear()
 
       observerJob?.let(jobsToCancel::add)
@@ -1124,7 +1186,19 @@ class WifiDirectManager(
         runCatching { handle.removeGroup(gen) }
       }
     } else {
-      ensureChannelAndReadiness(gen, sys)
+      val readyNow = ensureChannelAndReadiness(gen, sys)
+      val shouldReplay =
+        synchronized(stateLock) {
+          if (readyNow && pendingSyncRequest && isGenerationActiveLocked(gen) && currentLifecycle == WifiDirectLifecycleState.READY) {
+            pendingSyncRequest = false
+            true
+          } else {
+            false
+          }
+        }
+      if (shouldReplay) {
+        replaySyncNow(gen)
+      }
     }
   }
 
@@ -1163,6 +1237,7 @@ class WifiDirectManager(
   private fun launchAutoConnectLoop(expectedGen: Long) {
     val job =
       coroutineScope.launch {
+        var lastObservedSignal = autoConnectSyncSignal.value
         while (isActive && isGenerationActive(expectedGen)) {
           val candidateAddress = findEligibleAutoConnectPeerAddress()
           if (candidateAddress != null) {
@@ -1171,7 +1246,10 @@ class WifiDirectManager(
               connectAndSync(candidateAddress)
             }
           }
-          delay(autoConnectPollIntervalMs)
+          withTimeoutOrNull(autoConnectPollIntervalMs) {
+            autoConnectSyncSignal.first { it != lastObservedSignal || !isGenerationActive(expectedGen) }
+          }
+          lastObservedSignal = autoConnectSyncSignal.value
         }
       }
     var cancel = false

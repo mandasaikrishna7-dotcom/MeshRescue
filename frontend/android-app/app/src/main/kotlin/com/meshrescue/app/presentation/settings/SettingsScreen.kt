@@ -99,12 +99,12 @@ internal fun SettingsScreen(
             style = MaterialTheme.typography.titleMedium,
             color = colors.textPrimary,
           )
-          MeshStatusPill(text = "Planned • Milestone 4", tone = StatusTone.WARNING)
+          MeshStatusPill(text = "BLE & Wi-Fi Ready", tone = StatusTone.SAFE)
         }
 
         Text(
           text =
-            "Bluetooth LE beacons, Wi-Fi Direct multi-hop relays, and Spring Boot background synchronization are not active yet. Controls below are disabled until those layers are implemented.",
+            "Bluetooth LE and Wi-Fi Direct transports activate automatically when an SOS is queued (when permissions and device radios allow). Internet gateway sync remains disabled in offline mode.",
           style = MaterialTheme.typography.bodySmall,
           color = colors.textSecondary,
         )
@@ -113,17 +113,17 @@ internal fun SettingsScreen(
 
         DisabledTransportRow(
           title = "Bluetooth LE Discovery & Beacons",
-          subtitle = "Low-power SOS advertising & peer detection (Milestone 4)",
+          subtitle = "Automatic urgent burst and GATT sync on queued SOS",
           checked = uiState.bleRadioEnabled,
         )
         DisabledTransportRow(
           title = "Wi-Fi Direct Payload Relay",
-          subtitle = "High-bandwidth multi-hop peer packet sync (Milestone 4)",
+          subtitle = "Independent bulk peer synchronization when radios and permissions allow",
           checked = uiState.wifiDirectEnabled,
         )
         DisabledTransportRow(
-          title = "Backend Auto-Sync (Spring Boot API)",
-          subtitle = "Opportunistic upload when internet returns (Milestone 6)",
+          title = "Backend Auto-Sync (Gateway API)",
+          subtitle = "Offline mode — gateway upload server not configured",
           checked = uiState.backgroundSyncEnabled,
         )
       }

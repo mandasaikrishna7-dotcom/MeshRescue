@@ -42,6 +42,8 @@ import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshSize
 import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
+import com.meshrescue.app.domain.model.EmergencyRequest
+import com.meshrescue.app.domain.model.MeshDeliveryState
 
 enum class StatusTone {
   SAFE,
@@ -50,6 +52,64 @@ enum class StatusTone {
   INFO,
   MUTED,
 }
+
+data class MeshDeliveryDisplay(
+  val heading: String,
+  val label: String,
+  val tone: StatusTone,
+  val citizenExplanation: String,
+)
+
+fun MeshDeliveryState.toMeshDeliveryDisplay(): MeshDeliveryDisplay =
+  when (this) {
+    MeshDeliveryState.NOT_QUEUED ->
+      MeshDeliveryDisplay(
+        heading = "Saved Locally",
+        label = "Saved locally",
+        tone = StatusTone.MUTED,
+        citizenExplanation = "Saved locally on this device only. Waiting to enter the offline mesh queue.",
+      )
+    MeshDeliveryState.QUEUED_FOR_RELAY ->
+      MeshDeliveryDisplay(
+        heading = "SOS Queued Offline",
+        label = "Waiting for nearby device",
+        tone = StatusTone.WARNING,
+        citizenExplanation =
+          "Saved locally and queued in the offline mesh outbox. Saving locally does not mean responders have received your SOS yet.",
+      )
+    MeshDeliveryState.RELAYED_TO_PEER ->
+      MeshDeliveryDisplay(
+        heading = "Relayed to Peer",
+        label = "Relayed to peer",
+        tone = StatusTone.INFO,
+        citizenExplanation =
+          "Forwarded to a nearby peer device. Waiting for verified responder receipt confirmation.",
+      )
+    MeshDeliveryState.CONFIRMED_BY_RESPONDER ->
+      MeshDeliveryDisplay(
+        heading = "Confirmed by Responder",
+        label = "Received by responder",
+        tone = StatusTone.SAFE,
+        citizenExplanation = "Cryptographically verified responder receipt recorded.",
+      )
+    MeshDeliveryState.SYNCED_TO_GATEWAY ->
+      MeshDeliveryDisplay(
+        heading = "Synced to Gateway",
+        label = "Synced to gateway",
+        tone = StatusTone.SAFE,
+        citizenExplanation = "Verified gateway delivery confirmation recorded.",
+      )
+    MeshDeliveryState.EXPIRED_UNDELIVERED ->
+      MeshDeliveryDisplay(
+        heading = "SOS Delivery Expired",
+        label = "Failed / Expired",
+        tone = StatusTone.EMERGENCY,
+        citizenExplanation = "Message lifetime expired before delivery confirmation.",
+      )
+  }
+
+fun EmergencyRequest.toMeshDeliveryDisplay(): MeshDeliveryDisplay =
+  meshDeliveryState.toMeshDeliveryDisplay()
 
 @Composable
 fun MeshStatusPill(

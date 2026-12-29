@@ -50,6 +50,7 @@ import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.MeshTopAppBar
 import com.meshrescue.app.presentation.components.PlannedFeatureNoticeCard
 import com.meshrescue.app.presentation.components.StatusTone
+import com.meshrescue.app.presentation.components.toMeshDeliveryDisplay
 
 @Composable
 fun RequestsRouteScreen(
@@ -170,7 +171,7 @@ internal fun RequestsScreen(
           )
           Text(
             text =
-              "Peer-discovered requests over BLE/Wi-Fi Direct are not active yet. Emergency requests you save on this device persist offline in Room SQLite and appear here.",
+              "Emergency requests saved locally and verified alerts received over BLE or Wi-Fi Direct persist offline in Room SQLite and appear here.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.textSecondary,
           )
@@ -198,10 +199,10 @@ internal fun RequestsScreen(
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
 
     PlannedFeatureNoticeCard(
-      title = "Peer-to-Peer Nearby Discovery",
-      milestoneLabel = "Milestone 4",
+      title = "Offline Mesh Synchronization",
+      milestoneLabel = "BLE & Wi-Fi Direct",
       description =
-        "Multi-hop emergency alerts received from nearby devices will populate this feed automatically with hop count and expiration status.",
+        "Queued emergencies synchronize with nearby peers over BLE and Wi-Fi Direct when permissions and radios allow. Verified peer alerts appear here with hop count and expiration status.",
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
@@ -290,6 +291,7 @@ private fun OfflineMapPlaceholderCard() {
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SavedRequestCard(
   request: EmergencyRequest,
@@ -344,14 +346,26 @@ private fun SavedRequestCard(
         style = MaterialTheme.typography.bodySmall,
         color = colors.textSecondary,
       )
+      val deliveryDisplay = request.toMeshDeliveryDisplay()
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        MeshStatusPill(text = request.status.label, tone = statusTone)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
+          verticalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
+        ) {
+          MeshStatusPill(text = request.status.label, tone = statusTone)
+          MeshStatusPill(text = deliveryDisplay.label, tone = deliveryDisplay.tone)
+        }
         Text(
-          text = formatLocalTime(request.createdAtEpochMs),
+          text =
+            if (request.hopCount > 0) {
+              "Hops: ${request.hopCount} • ${formatLocalTime(request.createdAtEpochMs)}"
+            } else {
+              formatLocalTime(request.createdAtEpochMs)
+            },
           style = MaterialTheme.typography.labelSmall,
           color = colors.textMuted,
         )

@@ -26,10 +26,12 @@ import com.meshrescue.app.communication.bluetooth.BleServiceController
 import com.meshrescue.app.communication.bluetooth.MutableBleGattServerListener
 import com.meshrescue.app.communication.discovery.PeerDiscoveryManager
 import com.meshrescue.app.communication.messaging.AndroidKeystoreDeviceIdentity
+import com.meshrescue.app.communication.messaging.BleOutboxSummaryBuilder
 import com.meshrescue.app.communication.messaging.BundledAgencyTrustVerifier
 import com.meshrescue.app.communication.messaging.EnvelopeSecurityProcessor
 import com.meshrescue.app.communication.messaging.MeshRouter
 import com.meshrescue.app.communication.messaging.MessageSigner
+import com.meshrescue.app.communication.messaging.SosSubmissionCoordinator
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectBackend
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectSystemStateObserver
 import com.meshrescue.app.communication.wifi.WifiDirectCapabilityChecker
@@ -44,6 +46,8 @@ import com.meshrescue.app.domain.repository.MeshQueueRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 
 class AppContainer(context: Context) {
   private val appContext = context.applicationContext
@@ -202,6 +206,9 @@ class AppContainer(context: Context) {
     }
   }
 
+  @Volatile
+  private var cachedAdvertiseSummary: BleAdvertiseRequest = BleAdvertiseRequest()
+
   val bleRuntimeController: BleRuntimeController by lazy {
     BleRuntimeController(
       systemStateObserver = bleSystemStateObserver,
@@ -212,11 +219,17 @@ class AppContainer(context: Context) {
       batteryStateProvider = bleBatteryStateProvider,
       coroutineScope = bleRuntimeScope,
       advertiseRequestProvider = {
-        BleAdvertiseRequest(
+        cachedAdvertiseSummary.copy(
           wifiDirectReady = wifiDirectSystemStateObserver.state.value.isReadyForConnections,
         )
       },
       connectionManager = bleConnectionManager,
+      advertiseSummaryFlow =
+        meshQueueRepository
+          .observeActiveMessages()
+          .map { active -> BleOutboxSummaryBuilder.fromActiveMessages(active) }
+          .catch { emit(BleAdvertiseRequest()) },
+      onAdvertiseSummaryUpdated = { summary -> cachedAdvertiseSummary = summary },
     )
   }
 
@@ -265,6 +278,21 @@ class AppContainer(context: Context) {
       bleConnectionManager = bleConnectionManager,
       wifiDirectManager = wifiDirectManager,
       meshQueueRepository = meshQueueRepository,
+    )
+  }
+
+  val sosSubmissionCoordinator: SosSubmissionCoordinator by lazy {
+    SosSubmissionCoordinator.createAndroid(
+      emergencyRepository = emergencyRepository,
+      meshQueueRepository = meshQueueRepository,
+      schedulingScope = bleRuntimeScope,
+      bleSystemStateObserver = bleSystemStateObserver,
+      bleServiceController = bleServiceController,
+      bleRuntimeController = bleRuntimeController,
+      bleConnectionManager = bleConnectionManager,
+      wifiDirectManager = wifiDirectManager,
+      updateCachedAdvertiseSummary = { summary -> cachedAdvertiseSummary = summary },
+      wifiDirectReadyProvider = { wifiDirectSystemStateObserver.state.value.isReadyForConnections },
     )
   }
 }

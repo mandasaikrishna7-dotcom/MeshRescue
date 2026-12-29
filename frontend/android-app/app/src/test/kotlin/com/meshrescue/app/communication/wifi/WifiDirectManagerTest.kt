@@ -831,6 +831,45 @@ class WifiDirectManagerTest {
       assertFalse(goManager.getPeer(peerAddr)!!.isInCooldown(clock.get()))
     }
 
+  @Test
+  fun requestSyncNow_duringColdStartReplaysWhenManagerStartsAndSkipsDuplicateDiscovery() =
+    runTest(StandardTestDispatcher()) {
+      val clock = AtomicLong(1_000L)
+      val backend = FakeP2pBackend()
+      val observer = buildSysObserver()
+      val repo = TestRepo()
+      val manager =
+        WifiDirectManager(
+          identitySigner = SoftwareEcdsaMessageSigner(),
+          meshRouter = MeshRouter(repo, SoftwareEcdsaMessageSigner()),
+          isMessageAlreadyKnown = { false },
+          systemStateObserver = observer,
+          backend = backend,
+          coroutineScope = this,
+          autoConnectDiscoveredPeers = true,
+          autoConnectPollIntervalMs = 60_000L,
+          clockMs = { clock.get() },
+          ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+      // Cold-start sync request BEFORE start() must be queued and replayed once READY.
+      manager.requestSyncNow()
+      assertTrue(manager.start(startDiscoveryIfReady = false))
+      runCurrent()
+
+      assertEquals(1, backend.openedHandles.size)
+      assertEquals(1, backend.openedHandles.single().discoverCalls)
+
+      // Idempotent second start() must NOT duplicate discovery calls or channels.
+      assertTrue(manager.start(startDiscoveryIfReady = true))
+      runCurrent()
+      assertEquals(1, backend.openedHandles.size)
+      assertEquals(1, backend.openedHandles.single().discoverCalls)
+
+      manager.shutdown()
+      runCurrent()
+    }
+
   private class TestRepo : MeshQueueRepository {
     val outbox = Collections.synchronizedMap(LinkedHashMap<String, MeshOutboxRecord>())
     val seen = Collections.synchronizedMap(LinkedHashMap<String, SeenMessageRecord>())

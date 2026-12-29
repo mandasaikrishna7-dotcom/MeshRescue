@@ -5,9 +5,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -81,6 +84,8 @@ class BleRuntimeController(
   private val advertiseRequestProvider: () -> BleAdvertiseRequest = { BleAdvertiseRequest() },
   private val peerPruneIntervalMs: Long = DEFAULT_PEER_PRUNE_INTERVAL_MS,
   private val connectionManager: BleConnectionManager? = null,
+  private val advertiseSummaryFlow: Flow<BleAdvertiseRequest>? = null,
+  private val onAdvertiseSummaryUpdated: ((BleAdvertiseRequest) -> Unit)? = null,
 ) : AutoCloseable {
   init {
     require(peerPruneIntervalMs >= 1_000L) {
@@ -109,6 +114,7 @@ class BleRuntimeController(
   private var currentPowerDecision: BlePowerDecision? = null
   private var lastStopCause: BleRuntimeStopCause? = null
   private var lastReconciledSystemState: BleSystemState? = null
+  private var lastObservedOutboxSummary: BleAdvertiseRequest? = null
 
   private var observerJob: Job? = null
   private var radioFlowSyncJob: Job? = null
@@ -441,6 +447,37 @@ class BleRuntimeController(
             }
           }
         }
+        advertiseSummaryFlow?.let { summaryFlow ->
+          launch {
+            summaryFlow
+              .distinctUntilChanged()
+              .catch { emit(BleAdvertiseRequest()) }
+              .collect { summary ->
+                if (!isGenerationActive(expectedGeneration)) return@collect
+                onAdvertiseSummaryUpdated?.invoke(summary)
+                synchronized(operationLock) {
+                  val decisionAndSys =
+                    synchronized(stateLock) {
+                      if (isShutDown || expectedGeneration != sessionGeneration || !isRuntimeStarted) {
+                        null
+                      } else {
+                        lastObservedOutboxSummary = summary
+                        val sys = lastReconciledSystemState
+                        val decision = currentPowerDecision
+                        if (sys != null && decision != null) sys to decision else null
+                      }
+                    }
+                  if (decisionAndSys != null && decisionAndSys.first.isBluetoothEnabled) {
+                    applyAdvertisingForSystemAndDecision(
+                      sys = decisionAndSys.first,
+                      decision = decisionAndSys.second,
+                      allowRetryAfterFailure = false,
+                    )
+                  }
+                }
+              }
+          }
+        }
       }
 
     val periodicPruneJob =
@@ -602,7 +639,13 @@ class BleRuntimeController(
 
   private fun safeAdvertiseRequestProvider(): BleAdvertiseRequest =
     try {
-      advertiseRequestProvider()
+      val base = advertiseRequestProvider()
+      val summary = synchronized(stateLock) { lastObservedOutboxSummary }
+      if (summary != null) {
+        summary.copy(wifiDirectReady = base.wifiDirectReady)
+      } else {
+        base
+      }
     } catch (_: Exception) {
       BleAdvertiseRequest()
     }

@@ -32,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.meshrescue.app.R
+import com.meshrescue.app.communication.ActiveMeshTransport
+import com.meshrescue.app.communication.MeshTransportDiagnosticSnapshot
 import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSpacing
@@ -47,6 +49,9 @@ import com.meshrescue.app.presentation.components.MeshStatusPill
 import com.meshrescue.app.presentation.components.QuickActionCard
 import com.meshrescue.app.presentation.components.SosHeroButton
 import com.meshrescue.app.presentation.components.StatusTone
+import com.meshrescue.app.presentation.components.toMeshDeliveryDisplay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 @Composable
 fun DashboardRouteScreen(
@@ -58,8 +63,9 @@ fun DashboardRouteScreen(
   onVolunteerClick: () -> Unit,
   onOfflineNetworkClick: () -> Unit,
   modifier: Modifier = Modifier,
+  diagnosticsFlow: Flow<MeshTransportDiagnosticSnapshot?> = flowOf(null),
   viewModel: DashboardViewModel =
-    viewModel { DashboardViewModel(emergencyRepository, sessionRepository) },
+    viewModel { DashboardViewModel(emergencyRepository, sessionRepository, diagnosticsFlow) },
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   DashboardScreen(
@@ -92,6 +98,7 @@ internal fun DashboardScreen(
       volunteerAvailable = uiState.volunteerAvailable,
       activeRole = uiState.activeRole,
       hasStorageError = uiState.storageError != null,
+      diagnostics = uiState.diagnostics,
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
@@ -193,8 +200,26 @@ private fun EmergencyNetworkStatusCard(
   volunteerAvailable: Boolean,
   activeRole: UserRole,
   hasStorageError: Boolean,
+  diagnostics: MeshTransportDiagnosticSnapshot? = null,
 ) {
   val colors = MeshTheme.colors
+  val (meshLabel, meshTone) =
+    when {
+      diagnostics == null -> "Offline Mesh Queue Ready" to StatusTone.SAFE
+      diagnostics.activeTransport == ActiveMeshTransport.BLE_AND_WIFI_DIRECT ->
+        "Active • BLE + Wi-Fi Direct" to StatusTone.SAFE
+      diagnostics.activeTransport == ActiveMeshTransport.BLE_ONLY ->
+        "Active • BLE Mesh" to StatusTone.SAFE
+      diagnostics.activeTransport == ActiveMeshTransport.WIFI_DIRECT_ONLY ->
+        "Active • Wi-Fi Direct" to StatusTone.SAFE
+      diagnostics.bluetoothEnabled || diagnostics.wifiDirectReady ->
+        if (diagnostics.pendingMessageCount > 0) {
+          "Ready • ${diagnostics.pendingMessageCount} queued" to StatusTone.WARNING
+        } else {
+          "Ready • No active peers" to StatusTone.SAFE
+        }
+      else -> "Offline • Radios Standby" to StatusTone.MUTED
+    }
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(MeshRadius.md),
@@ -232,8 +257,8 @@ private fun EmergencyNetworkStatusCard(
       )
       StatusRow(
         label = "Mesh Transport (BLE / Wi-Fi)",
-        value = "Planned (Milestone 4)",
-        tone = StatusTone.MUTED,
+        value = meshLabel,
+        tone = meshTone,
       )
       if (activeRole == UserRole.VOLUNTEER) {
         StatusRow(
@@ -439,11 +464,20 @@ private fun ActivitySummaryCard(
           )
         }
         else -> {
-          Text(
-            text = "Latest Saved: ${latestRequest.category.label} (${latestRequest.severity.label})",
-            style = MaterialTheme.typography.titleSmall,
-            color = colors.textPrimary,
-          )
+          val deliveryDisplay = latestRequest.toMeshDeliveryDisplay()
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "Latest: ${latestRequest.category.label} (${latestRequest.severity.label})",
+              style = MaterialTheme.typography.titleSmall,
+              color = colors.textPrimary,
+              modifier = Modifier.weight(1f),
+            )
+            MeshStatusPill(text = deliveryDisplay.label, tone = deliveryDisplay.tone)
+          }
           Text(
             text =
               "${latestRequest.locationNote} • ${latestRequest.affectedPeople} affected • ${latestRequest.status.label} (${formatLocalTime(latestRequest.createdAtEpochMs)})",
