@@ -11,11 +11,15 @@ import com.meshrescue.app.data.local.dao.EmergencyDao
 import com.meshrescue.app.data.local.dao.MeshOutboxDao
 import com.meshrescue.app.data.local.dao.PeerRelayDao
 import com.meshrescue.app.data.local.dao.SeenMessageDao
+import com.meshrescue.app.data.local.dao.VolunteerMissionDao
+import com.meshrescue.app.data.local.dao.VolunteerProfileDao
 import com.meshrescue.app.data.local.entity.DeliveryAckEntity
 import com.meshrescue.app.data.local.entity.EmergencyEntity
 import com.meshrescue.app.data.local.entity.MeshOutboxEntity
 import com.meshrescue.app.data.local.entity.PeerRelayEntity
 import com.meshrescue.app.data.local.entity.SeenMessageEntity
+import com.meshrescue.app.data.local.entity.VolunteerMissionEntity
+import com.meshrescue.app.data.local.entity.VolunteerProfileEntity
 
 @Database(
   entities = [
@@ -24,8 +28,10 @@ import com.meshrescue.app.data.local.entity.SeenMessageEntity
     SeenMessageEntity::class,
     DeliveryAckEntity::class,
     PeerRelayEntity::class,
+    VolunteerProfileEntity::class,
+    VolunteerMissionEntity::class,
   ],
-  version = 2,
+  version = 4,
   exportSchema = true,
 )
 abstract class MeshRescueDatabase : RoomDatabase() {
@@ -38,6 +44,10 @@ abstract class MeshRescueDatabase : RoomDatabase() {
   abstract fun deliveryAckDao(): DeliveryAckDao
 
   abstract fun peerRelayDao(): PeerRelayDao
+
+  abstract fun volunteerProfileDao(): VolunteerProfileDao
+
+  abstract fun volunteerMissionDao(): VolunteerMissionDao
 
   companion object {
     const val DATABASE_NAME = "meshrescue.db"
@@ -140,6 +150,61 @@ abstract class MeshRescueDatabase : RoomDatabase() {
         }
       }
 
+    val MIGRATION_2_3 =
+      object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            "ALTER TABLE emergency_requests ADD COLUMN origin_message_id TEXT NOT NULL DEFAULT ''",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_emergency_requests_origin_message_id` ON `emergency_requests` (`origin_message_id`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_emergency_requests_origin_device_id` ON `emergency_requests` (`origin_device_id`)",
+          )
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `volunteer_profile` (
+              `profile_id` TEXT NOT NULL,
+              `is_available` INTEGER NOT NULL,
+              `capabilities_serialized` TEXT NOT NULL,
+              `updated_at_epoch_ms` INTEGER NOT NULL,
+              PRIMARY KEY(`profile_id`)
+            )
+            """.trimIndent(),
+          )
+        }
+      }
+
+    val MIGRATION_3_4 =
+      object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `volunteer_missions` (
+              `correlation_request_id` TEXT NOT NULL,
+              `responder_device_id` TEXT NOT NULL,
+              `mission_status` TEXT NOT NULL,
+              `accepted_at_epoch_ms` INTEGER NOT NULL,
+              `updated_at_epoch_ms` INTEGER NOT NULL,
+              `is_verified_authority` INTEGER NOT NULL,
+              `ack_status` TEXT NOT NULL,
+              `ack_reason` TEXT NOT NULL,
+              `ack_message_id` TEXT,
+              `status_update_message_id` TEXT,
+              PRIMARY KEY(`correlation_request_id`)
+            )
+            """.trimIndent(),
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_volunteer_missions_mission_status` ON `volunteer_missions` (`mission_status`)",
+          )
+          db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_volunteer_missions_responder_device_id` ON `volunteer_missions` (`responder_device_id`)",
+          )
+        }
+      }
+
     @Volatile
     private var instance: MeshRescueDatabase? = null
 
@@ -152,7 +217,7 @@ abstract class MeshRescueDatabase : RoomDatabase() {
                 context.applicationContext,
                 MeshRescueDatabase::class.java,
                 DATABASE_NAME,
-              ).addMigrations(MIGRATION_1_2)
+              ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
               .build()
               .also { created -> instance = created }
         }

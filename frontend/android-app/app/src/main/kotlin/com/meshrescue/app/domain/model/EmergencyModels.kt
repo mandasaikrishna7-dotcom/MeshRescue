@@ -66,6 +66,7 @@ data class EmergencyRequest(
   val createdAtEpochMs: Long,
   val updatedAtEpochMs: Long,
   val originDeviceId: String = "",
+  val originMessageId: String = "",
   val inboundTrustState: InboundTrustState = InboundTrustState.LOCAL_ORIGIN,
   val meshDeliveryState: MeshDeliveryState = MeshDeliveryState.NOT_QUEUED,
   val hopCount: Int = 0,

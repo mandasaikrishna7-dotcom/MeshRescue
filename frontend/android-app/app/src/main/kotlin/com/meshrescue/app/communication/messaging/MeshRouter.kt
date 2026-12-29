@@ -379,6 +379,7 @@ class MeshRouter(
         createdAtEpochMs = origin.originCreatedAtEpochMs,
         updatedAtEpochMs = payload.updatedAtEpochMs,
         originDeviceId = origin.originDeviceId,
+        originMessageId = origin.messageId,
         inboundTrustState = trustState,
         meshDeliveryState =
           if (forwardRecord != null) {

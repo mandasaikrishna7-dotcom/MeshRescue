@@ -26,12 +26,16 @@ import com.meshrescue.app.communication.bluetooth.BleServiceController
 import com.meshrescue.app.communication.bluetooth.MutableBleGattServerListener
 import com.meshrescue.app.communication.discovery.PeerDiscoveryManager
 import com.meshrescue.app.communication.messaging.AndroidKeystoreDeviceIdentity
+import com.meshrescue.app.communication.messaging.AuthorityTrustVerifier
 import com.meshrescue.app.communication.messaging.BleOutboxSummaryBuilder
 import com.meshrescue.app.communication.messaging.BundledAgencyTrustVerifier
 import com.meshrescue.app.communication.messaging.EnvelopeSecurityProcessor
 import com.meshrescue.app.communication.messaging.MeshRouter
 import com.meshrescue.app.communication.messaging.MessageSigner
+import com.meshrescue.app.communication.messaging.ResponderCredentialProvider
 import com.meshrescue.app.communication.messaging.SosSubmissionCoordinator
+import com.meshrescue.app.communication.messaging.UnprovisionedResponderCredentialProvider
+import com.meshrescue.app.communication.messaging.VolunteerMissionCoordinator
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectBackend
 import com.meshrescue.app.communication.wifi.AndroidWifiDirectSystemStateObserver
 import com.meshrescue.app.communication.wifi.WifiDirectCapabilityChecker
@@ -73,7 +77,22 @@ class AppContainer(context: Context) {
   }
 
   val sessionStateRepository: SessionStateRepository by lazy {
-    InMemorySessionStateRepository()
+    PersistentSessionStateRepository(
+      volunteerProfileDao = database.volunteerProfileDao(),
+    )
+  }
+
+  val envelopeSecurityProcessor: EnvelopeSecurityProcessor by lazy {
+    EnvelopeSecurityProcessor()
+  }
+
+  val authorityTrustVerifier: AuthorityTrustVerifier by lazy {
+    // No agency root keys are bundled in the default build; keeps responder verification strict.
+    BundledAgencyTrustVerifier()
+  }
+
+  val responderCredentialProvider: ResponderCredentialProvider by lazy {
+    UnprovisionedResponderCredentialProvider
   }
 
   val emergencyRepository: EmergencyRepository by lazy {
@@ -83,6 +102,7 @@ class AppContainer(context: Context) {
       seenMessageDao = database.seenMessageDao(),
       transactionRunner = transactionRunner,
       messageSigner = messageSigner,
+      securityProcessor = envelopeSecurityProcessor,
       roleProvider = { sessionStateRepository.selectedRole.value },
     )
   }
@@ -102,8 +122,8 @@ class AppContainer(context: Context) {
     MeshRouter(
       queueRepository = meshQueueRepository,
       signer = messageSigner,
-      securityProcessor = EnvelopeSecurityProcessor(),
-      authorityVerifier = BundledAgencyTrustVerifier(),
+      securityProcessor = envelopeSecurityProcessor,
+      authorityVerifier = authorityTrustVerifier,
       uuidGenerator = UuidV7Generator(),
     )
   }
@@ -284,6 +304,29 @@ class AppContainer(context: Context) {
   val sosSubmissionCoordinator: SosSubmissionCoordinator by lazy {
     SosSubmissionCoordinator.createAndroid(
       emergencyRepository = emergencyRepository,
+      meshQueueRepository = meshQueueRepository,
+      schedulingScope = bleRuntimeScope,
+      bleSystemStateObserver = bleSystemStateObserver,
+      bleServiceController = bleServiceController,
+      bleRuntimeController = bleRuntimeController,
+      bleConnectionManager = bleConnectionManager,
+      wifiDirectManager = wifiDirectManager,
+      updateCachedAdvertiseSummary = { summary -> cachedAdvertiseSummary = summary },
+      wifiDirectReadyProvider = { wifiDirectSystemStateObserver.state.value.isReadyForConnections },
+    )
+  }
+
+  val volunteerMissionCoordinator: VolunteerMissionCoordinator by lazy {
+    VolunteerMissionCoordinator.createAndroid(
+      emergencyDao = database.emergencyDao(),
+      volunteerMissionDao = database.volunteerMissionDao(),
+      meshOutboxDao = database.meshOutboxDao(),
+      seenMessageDao = database.seenMessageDao(),
+      transactionRunner = transactionRunner,
+      messageSigner = messageSigner,
+      authorityVerifier = authorityTrustVerifier,
+      credentialProvider = responderCredentialProvider,
+      securityProcessor = envelopeSecurityProcessor,
       meshQueueRepository = meshQueueRepository,
       schedulingScope = bleRuntimeScope,
       bleSystemStateObserver = bleSystemStateObserver,

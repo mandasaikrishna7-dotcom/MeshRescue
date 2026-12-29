@@ -2,9 +2,16 @@ package com.meshrescue.app.data.local.entity
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "emergency_requests")
+@Entity(
+  tableName = "emergency_requests",
+  indices = [
+    Index(value = ["origin_message_id"]),
+    Index(value = ["origin_device_id"]),
+  ],
+)
 data class EmergencyEntity(
   @PrimaryKey
   @ColumnInfo(name = "id")
@@ -27,6 +34,8 @@ data class EmergencyEntity(
   val updatedAtEpochMs: Long,
   @ColumnInfo(name = "origin_device_id", defaultValue = "")
   val originDeviceId: String = "",
+  @ColumnInfo(name = "origin_message_id", defaultValue = "")
+  val originMessageId: String = "",
   @ColumnInfo(name = "inbound_trust_state", defaultValue = "LOCAL_ORIGIN")
   val inboundTrustState: String = "LOCAL_ORIGIN",
   @ColumnInfo(name = "mesh_delivery_state", defaultValue = "NOT_QUEUED")

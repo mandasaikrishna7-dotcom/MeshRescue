@@ -383,15 +383,28 @@ class RoomMeshQueueRepository(
         existing.inboundTrustState
       }
 
+    val resolvedOriginDeviceId =
+      existing.originDeviceId.ifEmpty { incoming.originDeviceId }
+    val resolvedOriginMessageId =
+      if (isIncomingNewerSameOrigin) {
+        incoming.originMessageId.ifEmpty { existing.originMessageId }
+      } else {
+        existing.originMessageId.ifEmpty { incoming.originMessageId }
+      }
+
     return if (isIncomingNewerSameOrigin) {
       incoming.copy(
         status = mergedStatus,
+        originDeviceId = resolvedOriginDeviceId,
+        originMessageId = resolvedOriginMessageId,
         inboundTrustState = mergedTrust,
         meshDeliveryState = existing.meshDeliveryState,
       )
     } else {
       existing.copy(
         status = mergedStatus,
+        originDeviceId = resolvedOriginDeviceId,
+        originMessageId = resolvedOriginMessageId,
         inboundTrustState = mergedTrust,
         updatedAtEpochMs = maxOf(existing.updatedAtEpochMs, incoming.updatedAtEpochMs),
       )

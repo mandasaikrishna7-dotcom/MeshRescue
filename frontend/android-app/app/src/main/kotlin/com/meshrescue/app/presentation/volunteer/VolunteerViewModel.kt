@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.stateIn
 data class VolunteerUiState(
   val isAvailable: Boolean = false,
   val selectedCapabilities: Set<String> = emptySet(),
+  val lastUpdatedAtEpochMs: Long = 0L,
   val allCapabilities: List<String> =
     listOf(
       "First Aid & Triage",
@@ -35,10 +36,12 @@ class VolunteerViewModel(
     combine(
       sessionRepository.volunteerAvailable,
       sessionRepository.volunteerCapabilities,
-    ) { available, selected ->
+      sessionRepository.volunteerProfileUpdatedAtEpochMs,
+    ) { available, selected, updatedAt ->
       VolunteerUiState(
         isAvailable = available,
         selectedCapabilities = selected,
+        lastUpdatedAtEpochMs = updatedAt,
         allCapabilities = capabilityCatalog,
       )
     }.stateIn(

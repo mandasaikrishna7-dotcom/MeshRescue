@@ -181,6 +181,7 @@ class CitizenSosEndToEndTest {
           outboxMap.values.count {
             it.correlationRequestId == correlationRequestId &&
               it.messageId != excludeMessageId &&
+              it.messageType in setOf(MessageType.SOS_ALERT.name, MessageType.EMERGENCY_REQUEST.name) &&
               (it.state == "PENDING" || it.state == "RELAYED")
           }
 
@@ -649,5 +650,42 @@ class CitizenSosEndToEndTest {
     assertEquals(1, fixture.emergencyMap.size)
     assertEquals(1, fixture.outboxMap.size)
     assertEquals(1, scheduledOnAppScope.get())
+  }
+
+  @Test
+  fun meshRouterReceive_preservesExactOriginMessageIdAndOriginDeviceIdDistinctFromRequestId() = runTest(dispatcher) {
+    val originSigner = SoftwareEcdsaMessageSigner()
+    val originFixture = InMemoryStackFixture(signer = originSigner)
+    val receiverFixture = InMemoryStackFixture(signer = SoftwareEcdsaMessageSigner())
+
+    val requestId = UuidV7Generator().nextId()
+    val req =
+      EmergencyRequest(
+        id = requestId,
+        category = EmergencyCategory.RESCUE,
+        severity = EmergencySeverity.CRITICAL,
+        affectedPeople = 5,
+        locationNote = "Bridge Pier 3",
+        details = "Structural collapse",
+        status = EmergencyStatus.SAVED_LOCALLY,
+        createdAtEpochMs = 1_735_600_000_000L,
+        updatedAtEpochMs = 1_735_600_000_000L,
+      )
+    assertTrue(originFixture.emergencyRepository.saveRequest(req).isSuccess)
+    val originStored = originFixture.emergencyRepository.getRequestById(requestId)!!
+    val envelope = originFixture.meshRouter.getNextOutboundBatch(1).single()
+
+    // Origin request ID differs from envelope origin.messageId.
+    assertEquals(requestId, originStored.id)
+    assertEquals(envelope.originPacket.messageId, originStored.originMessageId)
+    assertEquals(originSigner.deviceId, originStored.originDeviceId)
+
+    // Receiving peer captures the exact original origin.messageId without generating a replacement ID.
+    val outcome = receiverFixture.meshRouter.processIncomingEnvelope(envelope)
+    assertTrue(outcome is IncomingMessageOutcome.Accepted)
+    val receivedStored = receiverFixture.emergencyRepository.getRequestById(requestId)!!
+    assertEquals(requestId, receivedStored.id)
+    assertEquals(envelope.originPacket.messageId, receivedStored.originMessageId)
+    assertEquals(originSigner.deviceId, receivedStored.originDeviceId)
   }
 }

@@ -54,7 +54,144 @@ class MeshRescueDatabaseMigrationTest {
     migratedDb.close()
   }
 
+  @Test
+  fun migrate2To3_preservesExistingRecordsDefaultsOriginMessageIdAndCreatesVolunteerProfile() {
+    helper.createDatabase(TEST_DB_NAME_V2_V3, 2).apply {
+      execSQL(
+        """
+        INSERT INTO emergency_requests (
+          id, category, severity, affected_people, location_note, details, status,
+          created_at_epoch_ms, updated_at_epoch_ms, origin_device_id, inbound_trust_state,
+          mesh_delivery_state, hop_count, sync_sequence
+        ) VALUES (
+          'req-v2', 'MEDICAL', 'CRITICAL', 2, 'Harbor Clinic', 'Need insulin', 'SAVED_LOCALLY',
+          2000, 2000, 'device-abc', 'LOCAL_ORIGIN', 'QUEUED_FOR_RELAY', 0, 1
+        )
+        """.trimIndent(),
+      )
+      execSQL(
+        """
+        INSERT INTO seen_messages (
+          message_id, first_seen_at_epoch_ms, remaining_ttl_at_seen_seconds, last_checkpoint_wall_ms
+        ) VALUES ('msg-v2', 2000, 3600, 2000)
+        """.trimIndent(),
+      )
+      close()
+    }
+
+    val migratedDb =
+      helper.runMigrationsAndValidate(
+        TEST_DB_NAME_V2_V3,
+        3,
+        true,
+        MeshRescueDatabase.MIGRATION_2_3,
+      )
+
+    migratedDb.query(
+      "SELECT id, origin_device_id, origin_message_id, mesh_delivery_state FROM emergency_requests WHERE id = 'req-v2'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("req-v2", cursor.getString(0))
+      assertEquals("device-abc", cursor.getString(1))
+      assertEquals("", cursor.getString(2))
+      assertEquals("QUEUED_FOR_RELAY", cursor.getString(3))
+    }
+
+    migratedDb.query("SELECT message_id FROM seen_messages WHERE message_id = 'msg-v2'").use { cursor ->
+      assertEquals(1, cursor.count)
+    }
+
+    migratedDb.execSQL(
+      """
+      INSERT INTO volunteer_profile (profile_id, is_available, capabilities_serialized, updated_at_epoch_ms)
+      VALUES ('local_volunteer', 1, 'First Aid & Triage', 5000)
+      """.trimIndent(),
+    )
+    migratedDb.query(
+      "SELECT is_available, capabilities_serialized, updated_at_epoch_ms FROM volunteer_profile WHERE profile_id = 'local_volunteer'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals(1, cursor.getInt(0))
+      assertEquals("First Aid & Triage", cursor.getString(1))
+      assertEquals(5000L, cursor.getLong(2))
+    }
+
+    migratedDb.close()
+  }
+
+  @Test
+  fun migrate3To4_preservesExistingDataAndCreatesVolunteerMissions() {
+    helper.createDatabase(TEST_DB_NAME_V3_V4, 3).apply {
+      execSQL(
+        """
+        INSERT INTO emergency_requests (
+          id, category, severity, affected_people, location_note, details, status,
+          created_at_epoch_ms, updated_at_epoch_ms, origin_device_id, origin_message_id,
+          inbound_trust_state, mesh_delivery_state, hop_count, sync_sequence
+        ) VALUES (
+          'req-v3', 'RESCUE', 'CRITICAL', 3, 'Pier 4', 'Roof rescue', 'SAVED_LOCALLY',
+          3000, 3000, 'citizen-dev', '019404a0-0000-7000-8000-000000000001',
+          'MESH_RECEIVED_UNVERIFIED', 'NOT_QUEUED', 1, 1
+        )
+        """.trimIndent(),
+      )
+      execSQL(
+        """
+        INSERT INTO volunteer_profile (profile_id, is_available, capabilities_serialized, updated_at_epoch_ms)
+        VALUES ('local_volunteer', 1, 'Search & Rescue', 3500)
+        """.trimIndent(),
+      )
+      close()
+    }
+
+    val migratedDb =
+      helper.runMigrationsAndValidate(
+        TEST_DB_NAME_V3_V4,
+        4,
+        true,
+        MeshRescueDatabase.MIGRATION_3_4,
+      )
+
+    migratedDb.query(
+      "SELECT id, origin_device_id, origin_message_id FROM emergency_requests WHERE id = 'req-v3'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("req-v3", cursor.getString(0))
+      assertEquals("citizen-dev", cursor.getString(1))
+      assertEquals("019404a0-0000-7000-8000-000000000001", cursor.getString(2))
+    }
+
+    migratedDb.execSQL(
+      """
+      INSERT INTO volunteer_missions (
+        correlation_request_id, responder_device_id, mission_status, accepted_at_epoch_ms,
+        updated_at_epoch_ms, is_verified_authority, ack_status, ack_reason, ack_message_id,
+        status_update_message_id
+      ) VALUES (
+        'req-v3', 'volunteer-dev', 'ACKNOWLEDGED', 4000, 4000, 1, 'QUEUED', '', 'ack-1', 'status-1'
+      )
+      """.trimIndent(),
+    )
+    migratedDb.query(
+      "SELECT responder_device_id, mission_status, is_verified_authority, ack_status FROM volunteer_missions WHERE correlation_request_id = 'req-v3'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("volunteer-dev", cursor.getString(0))
+      assertEquals("ACKNOWLEDGED", cursor.getString(1))
+      assertEquals(1, cursor.getInt(2))
+      assertEquals("QUEUED", cursor.getString(3))
+    }
+
+    migratedDb.close()
+  }
+
   companion object {
     private const val TEST_DB_NAME = "meshrescue-migration-test.db"
+    private const val TEST_DB_NAME_V2_V3 = "meshrescue-migration-v2-v3-test.db"
+    private const val TEST_DB_NAME_V3_V4 = "meshrescue-migration-v3-v4-test.db"
   }
 }

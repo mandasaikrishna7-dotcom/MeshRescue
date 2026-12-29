@@ -1150,6 +1150,7 @@ private class InMemoryRoomStore {
         outbox.values.count {
           it.correlationRequestId == correlationRequestId &&
             it.messageId != excludeMessageId &&
+            it.messageType in setOf(MessageType.SOS_ALERT.name, MessageType.EMERGENCY_REQUEST.name) &&
             it.state in setOf("PENDING", "RELAYED")
         }
 

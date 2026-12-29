@@ -35,16 +35,22 @@ class RoomEmergencyRepositoryTest {
   @Test
   fun saveRequest_persistsEmergencyOutboxAndSeenMessageAtomically() = runTest(dispatcher) {
     val fixture = createFixture()
-    val request = sampleRequest(id = "019404a0-0000-7000-8000-000000000001", createdAt = 1000L)
+    val requestId = "019404a0-0000-7000-8000-000000000001"
+    val request = sampleRequest(id = requestId, createdAt = 1000L)
 
     val saveResult = fixture.repository.saveRequest(request)
     assertTrue(saveResult.isSuccess)
 
     val loaded = fixture.repository.getRequestById(request.id)
-    assertEquals(request.id, loaded?.id)
+    assertEquals(requestId, loaded?.id)
     assertEquals(MeshDeliveryState.QUEUED_FOR_RELAY, loaded?.meshDeliveryState)
     assertEquals(InboundTrustState.LOCAL_ORIGIN, loaded?.inboundTrustState)
     assertEquals(1, fixture.outboxMap.size)
+    val outboxEntry = fixture.outboxMap.values.single()
+    assertTrue(loaded!!.originDeviceId.isNotEmpty())
+    assertEquals(outboxEntry.messageId, loaded.originMessageId)
+    assertTrue(loaded.originMessageId.isNotEmpty())
+    assertEquals(requestId, outboxEntry.correlationRequestId)
     assertEquals(1, fixture.seenMap.size)
   }
 
@@ -126,7 +132,18 @@ class RoomEmergencyRepositoryTest {
     assertEquals(EmergencyStatus.SAVED_LOCALLY, domain.status)
     assertEquals(InboundTrustState.LOCAL_ORIGIN, domain.inboundTrustState)
     assertEquals(MeshDeliveryState.NOT_QUEUED, domain.meshDeliveryState)
+    assertEquals("", domain.originMessageId)
+    assertEquals("", domain.originDeviceId)
     assertEquals(1, domain.affectedPeople)
+
+    val withOrigin =
+      entity.copy(
+        originDeviceId = "dev-origin-1",
+        originMessageId = "019404a0-0000-7000-8000-000000000099",
+      )
+    val roundTripped = withOrigin.toDomain().let { it.copy() }
+    assertEquals("dev-origin-1", roundTripped.originDeviceId)
+    assertEquals("019404a0-0000-7000-8000-000000000099", roundTripped.originMessageId)
   }
 
   private fun createFixture(throwOnOutboxWrite: Boolean = false): TestFixture {

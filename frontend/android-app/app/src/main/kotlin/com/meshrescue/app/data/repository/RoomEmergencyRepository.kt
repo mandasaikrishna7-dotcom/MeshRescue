@@ -72,6 +72,7 @@ class RoomEmergencyRepository(
       val persistedRequest =
         request.copy(
           originDeviceId = messageSigner.deviceId,
+          originMessageId = messageId,
           inboundTrustState = InboundTrustState.LOCAL_ORIGIN,
           meshDeliveryState = MeshDeliveryState.QUEUED_FOR_RELAY,
           hopCount = 0,

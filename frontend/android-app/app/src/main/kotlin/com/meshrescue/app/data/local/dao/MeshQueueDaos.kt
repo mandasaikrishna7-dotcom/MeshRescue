@@ -79,6 +79,7 @@ interface MeshOutboxDao {
     FROM mesh_outbox
     WHERE correlation_request_id = :correlationRequestId
       AND message_id != :excludeMessageId
+      AND message_type IN ('SOS_ALERT', 'EMERGENCY_REQUEST')
       AND state IN ('PENDING', 'RELAYED')
     """,
   )
