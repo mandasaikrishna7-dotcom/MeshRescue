@@ -30,7 +30,13 @@ function Invoke-ApiJson {
   }
   try {
     $resp = Invoke-WebRequest @params
-    $json = if ($resp.Content) { $resp.Content | ConvertFrom-Json } else { $null }
+    $rawText =
+      if ($resp.Content -is [byte[]]) {
+        [System.Text.Encoding]::UTF8.GetString($resp.Content)
+      } else {
+        [string]$resp.Content
+      }
+    $json = if ($rawText) { $rawText | ConvertFrom-Json } else { $null }
     return @{ StatusCode = [int]$resp.StatusCode; Body = $json }
   } catch [System.Net.WebException] {
     $webResp = $_.Exception.Response
