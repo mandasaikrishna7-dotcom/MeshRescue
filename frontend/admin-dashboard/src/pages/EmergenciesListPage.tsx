@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import {
+  AssignmentStatusBadge,
   EmergencyStatusBadge,
   ResponderTrustBadge,
   SeverityBadge,
@@ -225,6 +226,7 @@ export const EmergenciesListPage: React.FC = () => {
                     <th>Location Note</th>
                     <th>People</th>
                     <th>Status</th>
+                    <th>Assignment</th>
                     <th>Trust</th>
                     <th>Created</th>
                     <th>Details</th>
@@ -249,6 +251,18 @@ export const EmergenciesListPage: React.FC = () => {
                       <td>{record.affectedPeople}</td>
                       <td>
                         <EmergencyStatusBadge status={record.emergencyStatus} />
+                      </td>
+                      <td>
+                        {record.activeAssignment ? (
+                          <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+                            <AssignmentStatusBadge status={record.activeAssignment.assignmentStatus} />
+                            <span className="field-hint mono">
+                              {record.activeAssignment.volunteerEmail ?? "Volunteer"}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="badge badge-muted">Unassigned</span>
+                        )}
                       </td>
                       <td>
                         <ResponderTrustBadge verified={record.responderVerified} />

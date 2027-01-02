@@ -83,4 +83,12 @@ public class ResponderProfileEntity {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public void updateReadiness(boolean availability, String capabilities, Instant updatedAt) {
+        this.availability = availability;
+        if (capabilities != null) {
+            this.capabilities = capabilities;
+        }
+        this.updatedAt = updatedAt;
+    }
 }

@@ -1,5 +1,7 @@
 package com.meshrescue.api.emergency;
 
+import com.meshrescue.api.assignment.AssignmentResponse;
+import com.meshrescue.api.assignment.AssignmentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.constraints.Max;
@@ -22,9 +24,13 @@ import org.springframework.web.bind.annotation.RestController;
 public class EmergencyController {
 
     private final EmergencyService emergencyService;
+    private final AssignmentService assignmentService;
 
-    public EmergencyController(EmergencyService emergencyService) {
+    public EmergencyController(
+            EmergencyService emergencyService,
+            AssignmentService assignmentService) {
         this.emergencyService = emergencyService;
+        this.assignmentService = assignmentService;
     }
 
     @GetMapping
@@ -50,5 +56,12 @@ public class EmergencyController {
             Authentication authentication) {
         String actorId = authentication == null ? "unknown" : authentication.getName();
         return ResponseEntity.ok(emergencyService.getEmergencyById(id, actorId));
+    }
+
+    @GetMapping("/{id}/assignment")
+    @PreAuthorize("hasAnyRole('VOLUNTEER', 'ADMIN')")
+    @Operation(summary = "Fetch the latest volunteer assignment and response history for an emergency")
+    public ResponseEntity<AssignmentResponse> getLatestAssignment(@PathVariable UUID id) {
+        return ResponseEntity.of(assignmentService.findLatestForEmergency(id));
     }
 }

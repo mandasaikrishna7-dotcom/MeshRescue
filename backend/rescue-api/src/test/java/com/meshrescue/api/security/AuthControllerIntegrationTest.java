@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.meshrescue.api.assignment.VolunteerAssignmentRepository;
+import com.meshrescue.api.assignment.VolunteerResponseHistoryRepository;
 import com.meshrescue.api.audit.AuditEventRepository;
 import com.meshrescue.api.emergency.EmergencyCategory;
 import com.meshrescue.api.emergency.EmergencyRecordRepository;
@@ -63,11 +65,15 @@ class AuthControllerIntegrationTest {
     @Autowired private UserRepository userRepository;
     @Autowired private AuditEventRepository auditEventRepository;
     @Autowired private EmergencyRecordRepository emergencyRecordRepository;
+    @Autowired private VolunteerAssignmentRepository assignmentRepository;
+    @Autowired private VolunteerResponseHistoryRepository historyRepository;
     @Autowired private SyncReceiptRepository syncReceiptRepository;
     @Autowired private PasswordEncoder passwordEncoder;
 
     @BeforeEach
     void ensureCleanNonBootstrapUsers() {
+        historyRepository.deleteAll();
+        assignmentRepository.deleteAll();
         auditEventRepository.deleteAll();
         syncReceiptRepository.deleteAll();
         emergencyRecordRepository.deleteAll();

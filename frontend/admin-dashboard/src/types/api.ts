@@ -13,6 +13,21 @@ export type SyncStatus = "SYNCED_TO_GATEWAY" | "REJECTED";
 
 export type UserRole = "CITIZEN" | "VOLUNTEER" | "ADMIN";
 
+export type AssignmentStatus =
+  | "ASSIGNED"
+  | "ACCEPTED"
+  | "REJECTED"
+  | "EN_ROUTE"
+  | "ARRIVED"
+  | "RESOLVED"
+  | "CANCELLED";
+
+export type ResponderVerificationStatus =
+  | "UNVERIFIED"
+  | "PENDING_VERIFICATION"
+  | "VERIFIED"
+  | "REVOKED";
+
 export interface HealthResponse {
   status: string;
   service: string;
@@ -49,6 +64,16 @@ export interface CreateUserRequest {
   role: UserRole;
 }
 
+export interface EmergencyAssignmentSummaryResponse {
+  assignmentId: string;
+  volunteerUserId: string;
+  volunteerEmail: string | null;
+  assignmentStatus: AssignmentStatus;
+  responderVerified: boolean;
+  assignedAt: string;
+  updatedAt: string;
+}
+
 export interface EmergencyRecordResponse {
   id: string;
   originMessageId: string;
@@ -64,6 +89,7 @@ export interface EmergencyRecordResponse {
   responderVerified: boolean;
   createdAt: string;
   updatedAt: string;
+  activeAssignment?: EmergencyAssignmentSummaryResponse | null;
 }
 
 export interface PagedEmergencyResponse {
@@ -72,6 +98,16 @@ export interface PagedEmergencyResponse {
   size: number;
   totalElements: number;
   totalPages: number;
+}
+
+export interface ResponseHistoryItemResponse {
+  id: string;
+  fromStatus: AssignmentStatus | null;
+  toStatus: AssignmentStatus;
+  note: string | null;
+  actorUserId: string;
+  occurredAt: string;
+  recordedAt: string;
 }
 
 export interface SyncStatusResponse {
@@ -83,6 +119,43 @@ export interface SyncStatusResponse {
   responderVerified: boolean;
   receivedAt: string;
   processedAt: string;
+  assignmentStatus?: AssignmentStatus | null;
+  assignedVolunteerEmail?: string | null;
+  assignmentUpdatedAt?: string | null;
+  responseHistory?: ResponseHistoryItemResponse[];
+}
+
+export interface VolunteerSummaryResponse {
+  userId: string;
+  email: string;
+  enabled: boolean;
+  available: boolean;
+  capabilities: string;
+  verificationStatus: ResponderVerificationStatus;
+  activeAssignmentCount: number;
+  updatedAt: string;
+}
+
+export interface CreateAssignmentRequest {
+  emergencyId: string;
+  volunteerUserId: string;
+  notes?: string;
+}
+
+export interface AssignmentResponse {
+  id: string;
+  emergencyId: string;
+  volunteerUserId: string;
+  volunteerEmail: string | null;
+  assignedByUserId: string;
+  assignmentStatus: AssignmentStatus;
+  responderVerified: boolean;
+  notes: string | null;
+  rejectionReason: string | null;
+  assignedAt: string;
+  respondedAt: string | null;
+  updatedAt: string;
+  history: ResponseHistoryItemResponse[];
 }
 
 export interface FieldValidationError {

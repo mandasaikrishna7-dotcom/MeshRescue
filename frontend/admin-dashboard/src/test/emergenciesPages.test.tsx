@@ -117,6 +117,9 @@ describe("EmergenciesListPage and EmergencyDetailPage", () => {
           ),
         );
       }
+      if (url.endsWith(`/api/v1/emergencies/${recordId}/assignment`)) {
+        return Promise.resolve(new Response(JSON.stringify({ message: "Not found" }), { status: 404 }));
+      }
       if (url.endsWith(`/api/v1/sync/status/${originMessageId}`)) {
         return Promise.resolve(
           new Response(
@@ -204,6 +207,9 @@ describe("EmergenciesListPage and EmergencyDetailPage", () => {
           ),
         );
       }
+      if (url.endsWith(`/api/v1/emergencies/${recordId}/assignment`)) {
+        return Promise.resolve(new Response(JSON.stringify({ message: "Not found" }), { status: 404 }));
+      }
       if (url.endsWith(`/api/v1/sync/status/${originMessageId}`)) {
         return Promise.resolve(
           new Response(
@@ -220,6 +226,12 @@ describe("EmergenciesListPage and EmergencyDetailPage", () => {
             { status: 200 },
           ),
         );
+      }
+      if (url.endsWith(`/api/v1/emergencies/${recordId}/assignment`)) {
+        return Promise.resolve(new Response(JSON.stringify({ message: "Not found" }), { status: 404 }));
+      }
+      if (url.endsWith("/api/v1/volunteers")) {
+        return Promise.resolve(new Response(JSON.stringify([]), { status: 200 }));
       }
       return Promise.resolve(
         new Response(
@@ -273,5 +285,194 @@ describe("EmergenciesListPage and EmergencyDetailPage", () => {
       expect(screen.getByText("Insulin and trauma dressings urgent")).toBeInTheDocument();
     });
     expect(screen.getAllByText("SYNCED_TO_GATEWAY").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("allows ADMIN to assign available volunteer while disabling unavailable volunteers and blocking VOLUNTEER role controls", async () => {
+    seedOperatorSession("ADMIN");
+    const emergencyId = "12121212-1212-4121-8121-121212121212";
+    const originMessageId = "34343434-3434-4343-8343-343434343434";
+    const volAvailId = "56565656-5656-4565-8565-565656565656";
+    const volUnavailId = "78787878-7878-4787-8787-787878787878";
+
+    let assigned = false;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/auth/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userId: "11111111-1111-4111-8111-111111111111",
+              email: "admin@meshrescue.org",
+              role: "ADMIN",
+              enabled: true,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith(`/api/v1/emergencies/${emergencyId}`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: emergencyId,
+              originMessageId,
+              originDeviceId: "dev-cit-9",
+              category: "MEDICAL",
+              severity: "CRITICAL",
+              affectedPeople: 1,
+              locationNote: "Bridge Gate 2",
+              latitude: null,
+              longitude: null,
+              details: "Urgent medic dispatch",
+              emergencyStatus: "SAVED_LOCALLY",
+              responderVerified: false,
+              createdAt: "2027-01-02T09:00:00Z",
+              updatedAt: "2027-01-02T09:05:00Z",
+              activeAssignment: assigned
+                ? {
+                    assignmentId: "99999999-9999-4999-8999-999999999999",
+                    volunteerUserId: volAvailId,
+                    volunteerEmail: "ready-vol@meshrescue.org",
+                    assignmentStatus: "ASSIGNED",
+                    responderVerified: false,
+                    assignedAt: "2027-01-02T09:06:00Z",
+                    updatedAt: "2027-01-02T09:06:00Z",
+                  }
+                : null,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith(`/api/v1/emergencies/${emergencyId}/assignment`)) {
+        if (!assigned) return Promise.resolve(new Response("", { status: 404 }));
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "99999999-9999-4999-8999-999999999999",
+              emergencyId,
+              volunteerUserId: volAvailId,
+              volunteerEmail: "ready-vol@meshrescue.org",
+              assignedByUserId: "11111111-1111-4111-8111-111111111111",
+              assignmentStatus: "ASSIGNED",
+              responderVerified: false,
+              notes: "Proceed to Bridge Gate 2",
+              rejectionReason: null,
+              assignedAt: "2027-01-02T09:06:00Z",
+              respondedAt: null,
+              updatedAt: "2027-01-02T09:06:00Z",
+              history: [
+                {
+                  id: "aaaaaaaa-1111-4111-8111-111111111111",
+                  fromStatus: null,
+                  toStatus: "ASSIGNED",
+                  note: "Proceed to Bridge Gate 2",
+                  actorUserId: "11111111-1111-4111-8111-111111111111",
+                  occurredAt: "2027-01-02T09:06:00Z",
+                  recordedAt: "2027-01-02T09:06:00Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith(`/api/v1/sync/status/${originMessageId}`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              messageId: originMessageId,
+              originDeviceId: "dev-cit-9",
+              syncStatus: "SYNCED_TO_GATEWAY",
+              emergencyId,
+              emergencyStatus: "SAVED_LOCALLY",
+              responderVerified: false,
+              receivedAt: "2027-01-02T09:01:00Z",
+              processedAt: "2027-01-02T09:01:00Z",
+              assignmentStatus: assigned ? "ASSIGNED" : null,
+              assignedVolunteerEmail: assigned ? "ready-vol@meshrescue.org" : null,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/api/v1/volunteers")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify([
+              {
+                userId: volUnavailId,
+                email: "offduty-vol@meshrescue.org",
+                enabled: true,
+                available: false,
+                capabilities: "Logistics",
+                verificationStatus: "UNVERIFIED",
+                activeAssignmentCount: 0,
+                updatedAt: "2027-01-02T08:00:00Z",
+              },
+              {
+                userId: volAvailId,
+                email: "ready-vol@meshrescue.org",
+                enabled: true,
+                available: true,
+                capabilities: "First Aid",
+                verificationStatus: "UNVERIFIED",
+                activeAssignmentCount: 0,
+                updatedAt: "2027-01-02T09:00:00Z",
+              },
+            ]),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith("/api/v1/assignments") && init?.method === "POST") {
+        assigned = true;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: "99999999-9999-4999-8999-999999999999",
+              emergencyId,
+              volunteerUserId: volAvailId,
+              volunteerEmail: "ready-vol@meshrescue.org",
+              assignedByUserId: "11111111-1111-4111-8111-111111111111",
+              assignmentStatus: "ASSIGNED",
+              responderVerified: false,
+              notes: "Proceed to Bridge Gate 2",
+              rejectionReason: null,
+              assignedAt: "2027-01-02T09:06:00Z",
+              respondedAt: null,
+              updatedAt: "2027-01-02T09:06:00Z",
+              history: [],
+            }),
+            { status: 201 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    });
+
+    render(
+      <MemoryRouter initialEntries={[`/emergencies/${emergencyId}`]}>
+        <AuthProvider initialFetchImpl={fetchMock as unknown as typeof fetch}>
+          <Routes>
+            <Route path="/emergencies/:id" element={<EmergencyDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const select = await screen.findByLabelText(/Select Available Volunteer/i);
+    const unavailableOpt = screen.getByRole("option", { name: /offduty-vol@meshrescue.org/i }) as HTMLOptionElement;
+    expect(unavailableOpt.disabled).toBe(true);
+    expect((select as HTMLSelectElement).value).toBe(volAvailId);
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/Dispatch Notes/i), "Proceed to Bridge Gate 2");
+    await user.click(screen.getByRole("button", { name: /Assign available volunteer/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Assigned ready-vol@meshrescue.org \(ASSIGNED\)/i)).toBeInTheDocument();
+    });
+    expect(screen.getByText("ready-vol@meshrescue.org")).toBeInTheDocument();
   });
 });

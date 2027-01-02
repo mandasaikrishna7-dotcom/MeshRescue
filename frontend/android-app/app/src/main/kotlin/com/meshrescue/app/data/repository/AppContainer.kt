@@ -38,11 +38,14 @@ import com.meshrescue.app.communication.messaging.UnprovisionedResponderCredenti
 import com.meshrescue.app.communication.messaging.VolunteerMissionCoordinator
 import com.meshrescue.app.communication.sync.AndroidInternetConnectivityObserver
 import com.meshrescue.app.communication.sync.AndroidKeystoreAuthTokenStore
+import com.meshrescue.app.communication.sync.BackendAssignmentApiClient
+import com.meshrescue.app.communication.sync.BackendAssignmentSyncCoordinator
 import com.meshrescue.app.communication.sync.BackendAuthApiClient
 import com.meshrescue.app.communication.sync.BackendGatewayAuthManager
 import com.meshrescue.app.communication.sync.BackendSyncApiClient
 import com.meshrescue.app.communication.sync.BackendSyncCoordinator
 import com.meshrescue.app.communication.sync.BackendSyncScheduler
+import com.meshrescue.app.communication.sync.HttpBackendAssignmentApiClient
 import com.meshrescue.app.communication.sync.HttpBackendAuthApiClient
 import com.meshrescue.app.communication.sync.HttpBackendSyncApiClient
 import com.meshrescue.app.communication.sync.SharedPrefsBackendBaseUrlStore
@@ -354,14 +357,42 @@ class AppContainer(context: Context) {
     )
   }
 
+  val backendAssignmentApiClient: BackendAssignmentApiClient by lazy {
+    HttpBackendAssignmentApiClient(
+      baseUrlProvider = { backendBaseUrlStore.getBaseUrl() },
+    )
+  }
+
+  val backendAssignmentSyncCoordinator: BackendAssignmentSyncCoordinator by lazy {
+    BackendAssignmentSyncCoordinator(
+      assignmentDao = database.backendAssignmentDao(),
+      transactionRunner = transactionRunner,
+      apiClient = backendAssignmentApiClient,
+      authProvider = backendAuthTokenStore,
+      connectivityObserver = internetConnectivityObserver,
+      baseUrlProvider = { backendBaseUrlStore.getBaseUrl() },
+      scheduleBackgroundSync = { backendSyncScheduler.scheduleSync() },
+    )
+  }
+
   val backendGatewayAuthManager: BackendGatewayAuthManager by lazy {
     BackendGatewayAuthManager(
       baseUrlStore = backendBaseUrlStore,
       tokenStore = backendAuthTokenStore,
       authApiClient = backendAuthApiClient,
-      onAuthenticationReady = { backendSyncCoordinator.onAuthenticationRestored() },
+      onAuthenticationReady = {
+        backendSyncCoordinator.onAuthenticationRestored()
+        backendAssignmentSyncCoordinator.syncPendingResponses()
+        backendAssignmentSyncCoordinator.refreshAssignedMissions()
+      },
       scheduleBackgroundSync = { backendSyncScheduler.scheduleSync() },
-      synchronizePendingNow = { backendSyncCoordinator.synchronizePending() },
+      synchronizePendingNow = {
+        val batch = backendSyncCoordinator.synchronizePending()
+        backendSyncCoordinator.refreshCitizenSyncedStatuses()
+        backendAssignmentSyncCoordinator.syncPendingResponses()
+        backendAssignmentSyncCoordinator.refreshAssignedMissions()
+        batch
+      },
     )
   }
 

@@ -1,7 +1,9 @@
 import { buildApiUrl, getStoredApiBaseUrl } from "../config/runtimeConfig";
 import type {
   ApiErrorResponse,
+  AssignmentResponse,
   AuthTokenResponse,
+  CreateAssignmentRequest,
   CreateUserRequest,
   EmergencyListParams,
   EmergencyRecordResponse,
@@ -10,6 +12,7 @@ import type {
   PagedEmergencyResponse,
   SyncStatusResponse,
   UserProfileResponse,
+  VolunteerSummaryResponse,
 } from "../types/api";
 
 export type ApiErrorKind =
@@ -156,6 +159,47 @@ export class RescueApiClient {
         signal,
       },
     );
+  }
+
+  async listVolunteers(signal?: AbortSignal): Promise<VolunteerSummaryResponse[]> {
+    return this.request<VolunteerSummaryResponse[]>("/api/v1/volunteers", {
+      method: "GET",
+      authenticated: true,
+      signal,
+    });
+  }
+
+  async assignVolunteer(
+    request: CreateAssignmentRequest,
+    signal?: AbortSignal,
+  ): Promise<AssignmentResponse> {
+    return this.request<AssignmentResponse>("/api/v1/assignments", {
+      method: "POST",
+      authenticated: true,
+      body: request,
+      signal,
+    });
+  }
+
+  async getEmergencyAssignment(
+    emergencyId: string,
+    signal?: AbortSignal,
+  ): Promise<AssignmentResponse | null> {
+    try {
+      return await this.request<AssignmentResponse>(
+        `/api/v1/emergencies/${encodeURIComponent(emergencyId)}/assignment`,
+        {
+          method: "GET",
+          authenticated: true,
+          signal,
+        },
+      );
+    } catch (err) {
+      if (err instanceof ApiClientError && err.kind === "not_found") {
+        return null;
+      }
+      throw err;
+    }
   }
 
   private async request<T>(

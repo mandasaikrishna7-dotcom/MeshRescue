@@ -146,4 +146,9 @@ public class EmergencyRecordEntity {
     public Instant getUpdatedAt() {
         return updatedAt;
     }
+
+    public void updateEmergencyStatus(EmergencyStatus nextStatus, Instant updatedAt) {
+        this.emergencyStatus = nextStatus;
+        this.updatedAt = updatedAt;
+    }
 }

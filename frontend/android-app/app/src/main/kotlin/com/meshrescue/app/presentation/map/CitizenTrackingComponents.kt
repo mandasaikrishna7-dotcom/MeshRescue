@@ -369,6 +369,16 @@ internal fun OnlineGatewaySyncSection(
         style = MaterialTheme.typography.bodySmall,
         color = colors.textSecondary,
       )
+      if (backendSync.assignedVolunteerLabel != null || backendSync.assignmentStatusLabel != null) {
+        val volunteer = backendSync.assignedVolunteerLabel ?: "Assigned responder"
+        val status = backendSync.assignmentStatusLabel ?: "Assigned"
+        Text(
+          text = "Assigned Volunteer: $volunteer • Response Status: $status",
+          style = MaterialTheme.typography.labelMedium,
+          color = colors.safeTeal,
+          fontWeight = FontWeight.Medium,
+        )
+      }
       if (backendSync.serverReceiptSummary != null || backendSync.timestampEpochMs != null) {
         val parts = mutableListOf<String>()
         if (backendSync.serverReceiptSummary != null) {

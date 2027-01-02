@@ -23,4 +23,7 @@ data class BackendSyncRecord(
   val serverEmergencyId: String? = null,
   val syncedAtEpochMs: Long? = null,
   val updatedAtEpochMs: Long = 0L,
+  val assignmentStatus: String? = null,
+  val assignedVolunteerLabel: String? = null,
+  val assignmentUpdatedAtEpochMs: Long? = null,
 )

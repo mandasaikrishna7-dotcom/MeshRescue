@@ -9,6 +9,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import {
+  AssignmentStatusBadge,
   EmergencyStatusBadge,
   ResponderTrustBadge,
   SeverityBadge,
@@ -220,6 +221,7 @@ export const DashboardOverviewPage: React.FC = () => {
                   <th>Location</th>
                   <th>People</th>
                   <th>Status</th>
+                  <th>Assignment</th>
                   <th>Trust</th>
                   <th>Updated</th>
                   <th>Action</th>
@@ -236,6 +238,13 @@ export const DashboardOverviewPage: React.FC = () => {
                     <td>{item.affectedPeople}</td>
                     <td>
                       <EmergencyStatusBadge status={item.emergencyStatus} />
+                    </td>
+                    <td>
+                      {item.activeAssignment ? (
+                        <AssignmentStatusBadge status={item.activeAssignment.assignmentStatus} />
+                      ) : (
+                        <span className="badge badge-muted">Unassigned</span>
+                      )}
                     </td>
                     <td>
                       <ResponderTrustBadge verified={item.responderVerified} />

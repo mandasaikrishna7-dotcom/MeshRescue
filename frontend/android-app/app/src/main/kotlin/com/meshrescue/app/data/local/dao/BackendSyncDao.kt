@@ -100,4 +100,15 @@ interface BackendSyncDao {
 
   @Query("DELETE FROM backend_sync_records WHERE emergency_request_id = :emergencyRequestId")
   suspend fun deleteByEmergencyId(emergencyRequestId: String): Int
+
+  @Query(
+    """
+    SELECT * FROM backend_sync_records
+    WHERE sync_state = 'SYNCED_TO_GATEWAY'
+      AND (assignment_status IS NULL OR assignment_status NOT IN ('RESOLVED', 'CANCELLED'))
+    ORDER BY updated_at_epoch_ms DESC
+    LIMIT :limit
+    """,
+  )
+  suspend fun getSyncedRecordsForStatusRefresh(limit: Int = 20): List<BackendSyncEntity> = emptyList()
 }

@@ -1,5 +1,6 @@
 package com.meshrescue.app.presentation.map
 
+import com.meshrescue.app.domain.model.BackendAssignmentStatus
 import com.meshrescue.app.domain.model.BackendSyncRecord
 import com.meshrescue.app.domain.model.BackendSyncState
 import com.meshrescue.app.domain.model.CitizenEmergencyTracking
@@ -48,6 +49,8 @@ data class BackendSyncPresentation(
   val serverReceiptSummary: String? = null,
   val timestampEpochMs: Long? = null,
   val isTimestampRetry: Boolean = false,
+  val assignmentStatusLabel: String? = null,
+  val assignedVolunteerLabel: String? = null,
 )
 
 data class CitizenTrackingPresentation(
@@ -354,16 +357,26 @@ private fun buildBackendSyncPresentation(
         tone = StatusTone.INFO,
         detail = "Uploading emergency record to the online rescue gateway.",
       )
-    BackendSyncState.SYNCED_TO_GATEWAY ->
+    BackendSyncState.SYNCED_TO_GATEWAY -> {
+      val parsedAssignStatus = BackendAssignmentStatus.fromNameOrNull(record.assignmentStatus)
+      val statusLabel = parsedAssignStatus?.label ?: record.assignmentStatus
+      val volunteerLabel = record.assignedVolunteerLabel?.takeIf { it.isNotBlank() }
       BackendSyncPresentation(
         label = "Synced to gateway",
         tone = StatusTone.SAFE,
         detail =
-          "Uploaded to the online rescue gateway. Server receipt confirms upload only and does not prove responder receipt or agency verification.",
+          if (volunteerLabel != null && statusLabel != null) {
+            "Assigned via rescue gateway to $volunteerLabel ($statusLabel)."
+          } else {
+            "Uploaded to the online rescue gateway. Server receipt confirms upload only and does not prove responder receipt or agency verification."
+          },
         serverReceiptSummary =
           record.serverReceiptId?.takeIf { it.isNotBlank() }?.let { "Gateway Receipt: ${it.take(12)}..." },
-        timestampEpochMs = record.syncedAtEpochMs,
+        timestampEpochMs = record.assignmentUpdatedAtEpochMs ?: record.syncedAtEpochMs,
+        assignmentStatusLabel = statusLabel,
+        assignedVolunteerLabel = volunteerLabel,
       )
+    }
     BackendSyncState.RETRY_PENDING -> {
       val isAuthIssue =
         record.lastHttpStatus == 401 ||

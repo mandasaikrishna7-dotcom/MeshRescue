@@ -22,7 +22,9 @@ class MeshRescueApplication : Application() {
     appContainer.internetConnectivityObserver.startObserving()
     startupScope.launch {
       try {
-        if (appContainer.backendSyncCoordinator.hasPendingWork()) {
+        if (appContainer.backendSyncCoordinator.hasPendingWork() ||
+          appContainer.backendAssignmentSyncCoordinator.hasPendingResponses()
+        ) {
           appContainer.backendSyncScheduler.scheduleSync()
         }
       } catch (_: Exception) {
@@ -35,7 +37,9 @@ class MeshRescueApplication : Application() {
         .filter { it }
         .collect {
           try {
-            if (appContainer.backendSyncCoordinator.hasPendingWork()) {
+            if (appContainer.backendSyncCoordinator.hasPendingWork() ||
+              appContainer.backendAssignmentSyncCoordinator.hasPendingResponses()
+            ) {
               appContainer.backendSyncScheduler.scheduleSync()
             }
           } catch (_: Exception) {

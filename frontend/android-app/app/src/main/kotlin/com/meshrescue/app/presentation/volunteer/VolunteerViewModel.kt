@@ -4,7 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.meshrescue.app.communication.messaging.ResponderAuthorityEvaluation
 import com.meshrescue.app.communication.messaging.VolunteerMissionCoordinator
+import com.meshrescue.app.communication.sync.BackendAssignmentSyncCoordinator
+import com.meshrescue.app.communication.sync.VolunteerAssignmentActionResult
 import com.meshrescue.app.data.repository.SessionStateRepository
+import com.meshrescue.app.domain.model.BackendAssignedEmergency
+import com.meshrescue.app.domain.model.BackendAssignmentStatus
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.MissionActionResult
 import com.meshrescue.app.domain.model.ResponderAckStatus
@@ -37,6 +41,7 @@ data class VolunteerUiState(
   val incomingRequests: List<EmergencyRequest> = emptyList(),
   val activeMissions: List<VolunteerMission> = emptyList(),
   val completedMissions: List<VolunteerMission> = emptyList(),
+  val backendAssignments: List<BackendAssignedEmergency> = emptyList(),
   val actionInFlightRequestId: String? = null,
   val actionError: String? = null,
   val actionFeedback: String? = null,
@@ -55,6 +60,7 @@ class VolunteerViewModel(
   private val missionCoordinator: VolunteerMissionCoordinator? = null,
   private val authorityEvaluator: (suspend () -> ResponderAuthorityEvaluation)? =
     missionCoordinator?.let { coord -> { coord.evaluateResponderAuthority() } },
+  private val backendAssignmentCoordinator: BackendAssignmentSyncCoordinator? = null,
 ) : ViewModel() {
   private val capabilityCatalog =
     listOf(
@@ -174,13 +180,22 @@ class VolunteerViewModel(
       flowOf(emptyList<EmergencyRequest>() to false)
     }
 
+  private val backendAssignmentsFlow =
+    (
+      backendAssignmentCoordinator
+        ?.observeAssignedMissions()
+        ?.catch { emit(emptyList()) }
+        ?: flowOf(emptyList())
+    )
+
   val uiState: StateFlow<VolunteerUiState> =
     combine(
       readinessFlow,
       incomingWithLoadingFlow,
       allMissionsFlow,
+      backendAssignmentsFlow,
       actionStatusFlow,
-    ) { readiness, incomingPair, missionsPair, actionStatus ->
+    ) { readiness, incomingPair, missionsPair, backendAssigned, actionStatus ->
       val (available, selected, updatedAt) = readiness
       val (incoming, incomingLoading) = incomingPair
       val (allMissions, missionsLoading) = missionsPair
@@ -194,6 +209,7 @@ class VolunteerViewModel(
         incomingRequests = incoming,
         activeMissions = active,
         completedMissions = completed,
+        backendAssignments = backendAssigned,
         actionInFlightRequestId = actionStatus.inFlightRequestId,
         actionError = actionStatus.error,
         actionFeedback = actionStatus.feedback,
@@ -208,6 +224,7 @@ class VolunteerViewModel(
 
   init {
     refreshAuthorityStatus()
+    refreshBackendAssignments()
   }
 
   fun refreshAuthorityStatus() {
@@ -248,10 +265,71 @@ class VolunteerViewModel(
 
   fun onAvailabilityChanged(available: Boolean) {
     sessionRepository.setVolunteerAvailable(available)
+    backendAssignmentCoordinator?.let { coord ->
+      viewModelScope.launch {
+        coord.syncAvailability(available, sessionRepository.volunteerCapabilities.value)
+      }
+    }
   }
 
   fun onCapabilityToggled(capability: String) {
     sessionRepository.toggleVolunteerCapability(capability)
+    backendAssignmentCoordinator?.let { coord ->
+      viewModelScope.launch {
+        coord.syncAvailability(
+          sessionRepository.volunteerAvailable.value,
+          sessionRepository.volunteerCapabilities.value,
+        )
+      }
+    }
+  }
+
+  fun refreshBackendAssignments() {
+    val coord = backendAssignmentCoordinator ?: return
+    viewModelScope.launch {
+      try {
+        coord.syncPendingResponses()
+        coord.refreshAssignedMissions()
+      } catch (cancel: CancellationException) {
+        throw cancel
+      } catch (_: Exception) {
+        // Offline / unauthenticated refresh never disrupts cached local assignments.
+      }
+    }
+  }
+
+  fun acceptBackendAssignment(assignmentId: String) =
+    submitBackendAssignmentStatus(assignmentId, BackendAssignmentStatus.ACCEPTED)
+
+  fun rejectBackendAssignment(assignmentId: String, reason: String? = null) =
+    submitBackendAssignmentStatus(assignmentId, BackendAssignmentStatus.REJECTED, reason)
+
+  fun markBackendEnRoute(assignmentId: String) =
+    submitBackendAssignmentStatus(assignmentId, BackendAssignmentStatus.EN_ROUTE)
+
+  fun markBackendArrived(assignmentId: String) =
+    submitBackendAssignmentStatus(assignmentId, BackendAssignmentStatus.ARRIVED)
+
+  fun resolveBackendAssignment(assignmentId: String) =
+    submitBackendAssignmentStatus(assignmentId, BackendAssignmentStatus.RESOLVED)
+
+  private fun submitBackendAssignmentStatus(
+    assignmentId: String,
+    targetStatus: BackendAssignmentStatus,
+    note: String? = null,
+  ) {
+    val coord = backendAssignmentCoordinator ?: return
+    _actionError.value = null
+    _actionFeedback.value = null
+    viewModelScope.launch {
+      when (val result = coord.submitResponseAction(assignmentId, targetStatus, note)) {
+        is VolunteerAssignmentActionResult.Queued ->
+          _actionFeedback.value =
+            "Assignment marked ${targetStatus.label}. Saved locally and queued for backend sync."
+        is VolunteerAssignmentActionResult.Rejected ->
+          _actionError.value = result.reason
+      }
+    }
   }
 
   fun acceptMission(requestId: String) {

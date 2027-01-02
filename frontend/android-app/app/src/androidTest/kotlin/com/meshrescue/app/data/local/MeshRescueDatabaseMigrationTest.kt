@@ -314,11 +314,86 @@ class MeshRescueDatabaseMigrationTest {
     migratedDb.close()
   }
 
+  @Test
+  fun migrate6To7_preservesSyncRecordsAndAddsAssignmentTables() {
+    helper.createDatabase(TEST_DB_NAME_V6_V7, 6).apply {
+      execSQL(
+        """
+        INSERT INTO backend_sync_records (
+          emergency_request_id, origin_message_id, origin_device_id, sync_state,
+          retry_count, next_retry_at_epoch_ms, last_attempt_at_epoch_ms, last_http_status,
+          last_error_summary, server_receipt_id, server_emergency_id, synced_at_epoch_ms,
+          updated_at_epoch_ms
+        ) VALUES (
+          'req-v6', '019404a0-0000-7000-8000-000000000004', 'citizen-dev', 'SYNCED_TO_GATEWAY',
+          0, 0, 6000, 201, NULL, 'srv-v6', 'emg-v6', 6000, 6000
+        )
+        """.trimIndent(),
+      )
+      close()
+    }
+
+    val migratedDb =
+      helper.runMigrationsAndValidate(
+        TEST_DB_NAME_V6_V7,
+        7,
+        true,
+        MeshRescueDatabase.MIGRATION_6_7,
+      )
+
+    migratedDb.query(
+      "SELECT sync_state, assignment_status, assigned_volunteer_label, assignment_updated_at_epoch_ms FROM backend_sync_records WHERE emergency_request_id = 'req-v6'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("SYNCED_TO_GATEWAY", cursor.getString(0))
+      assertEquals(true, cursor.isNull(1))
+      assertEquals(true, cursor.isNull(2))
+      assertEquals(true, cursor.isNull(3))
+    }
+
+    migratedDb.execSQL(
+      """
+      INSERT INTO backend_assignments (
+        assignment_id, emergency_id, origin_message_id, origin_device_id, category, severity,
+        affected_people, location_note, details, emergency_status, assignment_status,
+        notes, rejection_reason, assigned_at_iso, updated_at_iso, synced_at_epoch_ms
+      ) VALUES (
+        'asgn-v7', 'emg-v6', '019404a0-0000-7000-8000-000000000004', 'citizen-dev', 'RESCUE',
+        'CRITICAL', 2, 'Harbor Gate', 'Need boat', 'ACKNOWLEDGED', 'ASSIGNED',
+        'Dispatching unit', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 7000
+      )
+      """.trimIndent(),
+    )
+    migratedDb.execSQL(
+      """
+      INSERT INTO pending_volunteer_responses (
+        client_event_id, assignment_id, target_status, note, occurred_at_iso, sync_state,
+        retry_count, next_retry_at_epoch_ms, last_error, created_at_epoch_ms
+      ) VALUES (
+        'evt-v7', 'asgn-v7', 'ACCEPTED', 'On my way', '2026-01-01T00:01:00Z', 'PENDING',
+        0, 0, NULL, 7000
+      )
+      """.trimIndent(),
+    )
+
+    migratedDb.query(
+      "SELECT assignment_status FROM backend_assignments WHERE assignment_id = 'asgn-v7'",
+    ).use { cursor ->
+      assertEquals(1, cursor.count)
+      cursor.moveToFirst()
+      assertEquals("ASSIGNED", cursor.getString(0))
+    }
+
+    migratedDb.close()
+  }
+
   companion object {
     private const val TEST_DB_NAME = "meshrescue-migration-test.db"
     private const val TEST_DB_NAME_V2_V3 = "meshrescue-migration-v2-v3-test.db"
     private const val TEST_DB_NAME_V3_V4 = "meshrescue-migration-v3-v4-test.db"
     private const val TEST_DB_NAME_V4_V5 = "meshrescue-migration-v4-v5-test.db"
     private const val TEST_DB_NAME_V5_V6 = "meshrescue-migration-v5-v6-test.db"
+    private const val TEST_DB_NAME_V6_V7 = "meshrescue-migration-v6-v7-test.db"
   }
 }

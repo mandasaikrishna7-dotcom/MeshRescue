@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.meshrescue.app.communication.messaging.VolunteerMissionCoordinator
+import com.meshrescue.app.communication.sync.BackendAssignmentSyncCoordinator
 import com.meshrescue.app.core.designsystem.MeshRadius
 import com.meshrescue.app.core.designsystem.MeshRescueTheme
 import com.meshrescue.app.core.designsystem.MeshSize
@@ -44,6 +45,8 @@ import com.meshrescue.app.core.designsystem.MeshSpacing
 import com.meshrescue.app.core.designsystem.MeshTheme
 import com.meshrescue.app.core.util.formatLocalTime
 import com.meshrescue.app.data.repository.SessionStateRepository
+import com.meshrescue.app.domain.model.BackendAssignedEmergency
+import com.meshrescue.app.domain.model.BackendAssignmentStatus
 import com.meshrescue.app.domain.model.EmergencyRequest
 import com.meshrescue.app.domain.model.EmergencySeverity
 import com.meshrescue.app.domain.model.InboundTrustState
@@ -61,6 +64,7 @@ import com.meshrescue.app.presentation.components.toMeshDeliveryDisplay
 fun VolunteerRouteScreen(
   sessionRepository: SessionStateRepository,
   missionCoordinator: VolunteerMissionCoordinator? = null,
+  backendAssignmentCoordinator: BackendAssignmentSyncCoordinator? = null,
   showBackButton: Boolean,
   onBackClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -69,6 +73,7 @@ fun VolunteerRouteScreen(
       VolunteerViewModel(
         sessionRepository = sessionRepository,
         missionCoordinator = missionCoordinator,
+        backendAssignmentCoordinator = backendAssignmentCoordinator,
       )
     },
 ) {
@@ -87,6 +92,12 @@ fun VolunteerRouteScreen(
       onAcceptMission = viewModel::acceptMission,
       onStartMission = viewModel::startMission,
       onResolveMission = viewModel::resolveMission,
+      onRefreshBackendAssignments = viewModel::refreshBackendAssignments,
+      onAcceptBackendAssignment = viewModel::acceptBackendAssignment,
+      onRejectBackendAssignment = viewModel::rejectBackendAssignment,
+      onMarkBackendEnRoute = viewModel::markBackendEnRoute,
+      onMarkBackendArrived = viewModel::markBackendArrived,
+      onResolveBackendAssignment = viewModel::resolveBackendAssignment,
       onDismissMessages = viewModel::dismissActionMessages,
     )
   }
@@ -100,6 +111,12 @@ internal fun VolunteerScreen(
   onAcceptMission: (String) -> Unit = {},
   onStartMission: (String) -> Unit = {},
   onResolveMission: (String) -> Unit = {},
+  onRefreshBackendAssignments: () -> Unit = {},
+  onAcceptBackendAssignment: (String) -> Unit = {},
+  onRejectBackendAssignment: (String) -> Unit = {},
+  onMarkBackendEnRoute: (String) -> Unit = {},
+  onMarkBackendArrived: (String) -> Unit = {},
+  onResolveBackendAssignment: (String) -> Unit = {},
   onDismissMessages: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -138,6 +155,45 @@ internal fun VolunteerScreen(
       onAvailabilityChanged = onAvailabilityChanged,
       onCapabilityToggled = onCapabilityToggled,
     )
+
+    Spacer(modifier = Modifier.height(MeshSpacing.xl))
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      MeshSectionHeader(
+        title = "Gateway Assigned Emergencies",
+        trailingLabel = "${uiState.backendAssignments.size} assigned",
+        modifier = Modifier.weight(1f),
+      )
+      TextButton(onClick = onRefreshBackendAssignments) {
+        Text("Refresh", color = MeshTheme.colors.volunteerBlue)
+      }
+    }
+    Spacer(modifier = Modifier.height(MeshSpacing.sm))
+
+    if (uiState.backendAssignments.isEmpty()) {
+      EmptySectionCard(
+        title = "No Gateway Assignments Cached",
+        description =
+          "Emergencies dispatched to your account by an administrator appear here and remain available offline for response updates.",
+      )
+    } else {
+      Column(verticalArrangement = Arrangement.spacedBy(MeshSpacing.md)) {
+        uiState.backendAssignments.forEach { assignment ->
+          BackendAssignedEmergencyCard(
+            assignment = assignment,
+            onAccept = { onAcceptBackendAssignment(assignment.assignmentId) },
+            onReject = { onRejectBackendAssignment(assignment.assignmentId) },
+            onMarkEnRoute = { onMarkBackendEnRoute(assignment.assignmentId) },
+            onMarkArrived = { onMarkBackendArrived(assignment.assignmentId) },
+            onResolve = { onResolveBackendAssignment(assignment.assignmentId) },
+          )
+        }
+      }
+    }
 
     Spacer(modifier = Modifier.height(MeshSpacing.xl))
 
@@ -672,6 +728,201 @@ private fun ActiveMissionCard(
             text = if (isThisCardUpdating) "Updating..." else "Mark Resolved",
             color = colors.safeTeal,
           )
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BackendAssignedEmergencyCard(
+  assignment: BackendAssignedEmergency,
+  onAccept: () -> Unit,
+  onReject: () -> Unit,
+  onMarkEnRoute: () -> Unit,
+  onMarkArrived: () -> Unit,
+  onResolve: () -> Unit,
+) {
+  val colors = MeshTheme.colors
+  val statusTone =
+    when (assignment.assignmentStatus) {
+      BackendAssignmentStatus.ASSIGNED -> StatusTone.WARNING
+      BackendAssignmentStatus.ACCEPTED,
+      BackendAssignmentStatus.EN_ROUTE,
+      BackendAssignmentStatus.ARRIVED,
+      -> StatusTone.INFO
+      BackendAssignmentStatus.RESOLVED -> StatusTone.SAFE
+      BackendAssignmentStatus.REJECTED,
+      BackendAssignmentStatus.CANCELLED,
+      -> StatusTone.MUTED
+    }
+
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    shape = RoundedCornerShape(MeshRadius.md),
+    colors = CardDefaults.cardColors(containerColor = colors.surface),
+    border =
+      BorderStroke(
+        1.dp,
+        if (assignment.assignmentStatus.isActive()) colors.volunteerBlue.copy(alpha = 0.7f) else colors.borderSubtle,
+      ),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(MeshSpacing.lg),
+      verticalArrangement = Arrangement.spacedBy(MeshSpacing.sm),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text =
+            "${assignment.category} • ${assignment.locationNote.ifBlank { "Location not specified" }}",
+          style = MaterialTheme.typography.titleSmall,
+          color = colors.textPrimary,
+          modifier = Modifier.weight(1f),
+        )
+        MeshStatusPill(text = assignment.assignmentStatus.label, tone = statusTone)
+      }
+
+      Text(
+        text = assignment.details,
+        style = MaterialTheme.typography.bodySmall,
+        color = colors.textSecondary,
+      )
+
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(MeshSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
+      ) {
+        MeshStatusPill(
+          text = "Severity: ${assignment.severity}",
+          tone =
+            if (assignment.severity.equals("CRITICAL", ignoreCase = true)) {
+              StatusTone.EMERGENCY
+            } else {
+              StatusTone.WARNING
+            },
+        )
+        MeshStatusPill(
+          text = "${assignment.affectedPeople} affected",
+          tone = StatusTone.MUTED,
+        )
+        if (assignment.pendingSyncCount > 0) {
+          MeshStatusPill(
+            text = "${assignment.pendingSyncCount} pending sync",
+            tone = StatusTone.WARNING,
+          )
+        }
+      }
+
+      if (!assignment.rejectionReason.isNullOrBlank()) {
+        Text(
+          text = "Reason: ${assignment.rejectionReason}",
+          style = MaterialTheme.typography.labelSmall,
+          color = colors.textMuted,
+        )
+      }
+
+      if (assignment.assignmentStatus.isActive()) {
+        HorizontalDivider(color = colors.borderSubtle)
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(MeshSpacing.sm),
+          verticalArrangement = Arrangement.spacedBy(MeshSpacing.xs),
+        ) {
+          when (assignment.assignmentStatus) {
+            BackendAssignmentStatus.ASSIGNED -> {
+              Button(
+                onClick = onAccept,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                shape = RoundedCornerShape(MeshRadius.md),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = colors.volunteerBlue,
+                    contentColor = colors.background,
+                  ),
+              ) {
+                Text("Accept")
+              }
+              OutlinedButton(
+                onClick = onReject,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                border = BorderStroke(1.dp, colors.emergencyRed),
+              ) {
+                Text("Reject", color = colors.emergencyRed)
+              }
+            }
+            BackendAssignmentStatus.ACCEPTED -> {
+              Button(
+                onClick = onMarkEnRoute,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                shape = RoundedCornerShape(MeshRadius.md),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = colors.volunteerBlue,
+                    contentColor = colors.background,
+                  ),
+              ) {
+                Text("En Route")
+              }
+              OutlinedButton(
+                onClick = onMarkArrived,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                border = BorderStroke(1.dp, colors.safeTeal),
+              ) {
+                Text("Arrived", color = colors.safeTeal)
+              }
+              OutlinedButton(
+                onClick = onResolve,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                border = BorderStroke(1.dp, colors.safeTeal),
+              ) {
+                Text("Resolve", color = colors.safeTeal)
+              }
+            }
+            BackendAssignmentStatus.EN_ROUTE -> {
+              Button(
+                onClick = onMarkArrived,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                shape = RoundedCornerShape(MeshRadius.md),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = colors.volunteerBlue,
+                    contentColor = colors.background,
+                  ),
+              ) {
+                Text("Arrived")
+              }
+              OutlinedButton(
+                onClick = onResolve,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                border = BorderStroke(1.dp, colors.safeTeal),
+              ) {
+                Text("Resolve", color = colors.safeTeal)
+              }
+            }
+            BackendAssignmentStatus.ARRIVED -> {
+              Button(
+                onClick = onResolve,
+                modifier = Modifier.defaultMinSize(minHeight = MeshSize.minTouchTarget),
+                shape = RoundedCornerShape(MeshRadius.md),
+                colors =
+                  ButtonDefaults.buttonColors(
+                    containerColor = colors.safeTeal,
+                    contentColor = colors.background,
+                  ),
+              ) {
+                Text("Resolve")
+              }
+            }
+            BackendAssignmentStatus.REJECTED,
+            BackendAssignmentStatus.RESOLVED,
+            BackendAssignmentStatus.CANCELLED,
+            -> Unit
+          }
         }
       }
     }

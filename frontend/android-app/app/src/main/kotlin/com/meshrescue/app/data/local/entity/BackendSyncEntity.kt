@@ -49,6 +49,12 @@ data class BackendSyncEntity(
   val syncedAtEpochMs: Long? = null,
   @ColumnInfo(name = "updated_at_epoch_ms")
   val updatedAtEpochMs: Long,
+  @ColumnInfo(name = "assignment_status")
+  val assignmentStatus: String? = null,
+  @ColumnInfo(name = "assigned_volunteer_label")
+  val assignedVolunteerLabel: String? = null,
+  @ColumnInfo(name = "assignment_updated_at_epoch_ms")
+  val assignmentUpdatedAtEpochMs: Long? = null,
 )
 
 fun BackendSyncEntity.toDomain(): BackendSyncRecord =
@@ -68,6 +74,9 @@ fun BackendSyncEntity.toDomain(): BackendSyncRecord =
     serverEmergencyId = serverEmergencyId,
     syncedAtEpochMs = syncedAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
+    assignmentStatus = assignmentStatus,
+    assignedVolunteerLabel = assignedVolunteerLabel,
+    assignmentUpdatedAtEpochMs = assignmentUpdatedAtEpochMs,
   )
 
 fun BackendSyncRecord.toEntity(): BackendSyncEntity =
@@ -85,4 +94,7 @@ fun BackendSyncRecord.toEntity(): BackendSyncEntity =
     serverEmergencyId = serverEmergencyId,
     syncedAtEpochMs = syncedAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
+    assignmentStatus = assignmentStatus,
+    assignedVolunteerLabel = assignedVolunteerLabel,
+    assignmentUpdatedAtEpochMs = assignmentUpdatedAtEpochMs,
   )

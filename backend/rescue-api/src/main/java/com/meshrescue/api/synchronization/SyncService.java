@@ -1,5 +1,10 @@
 package com.meshrescue.api.synchronization;
 
+import com.meshrescue.api.assignment.AssignmentStatus;
+import com.meshrescue.api.assignment.ResponseHistoryItemResponse;
+import com.meshrescue.api.assignment.VolunteerAssignmentEntity;
+import com.meshrescue.api.assignment.VolunteerAssignmentRepository;
+import com.meshrescue.api.assignment.VolunteerResponseHistoryRepository;
 import com.meshrescue.api.audit.AuditService;
 import com.meshrescue.api.common.ConflictException;
 import com.meshrescue.api.common.DomainValidationException;
@@ -7,10 +12,16 @@ import com.meshrescue.api.common.ResourceNotFoundException;
 import com.meshrescue.api.emergency.EmergencyRecordEntity;
 import com.meshrescue.api.emergency.EmergencyRecordRepository;
 import com.meshrescue.api.emergency.EmergencyStatus;
+import com.meshrescue.api.responder.ResponderProfileRepository;
+import com.meshrescue.api.responder.ResponderVerificationStatus;
+import com.meshrescue.api.security.UserEntity;
+import com.meshrescue.api.security.UserRepository;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,16 +35,37 @@ public class SyncService {
     private final SyncReceiptRepository syncReceiptRepository;
     private final AuditService auditService;
     private final Clock clock;
+    private final VolunteerAssignmentRepository assignmentRepository;
+    private final VolunteerResponseHistoryRepository historyRepository;
+    private final UserRepository userRepository;
+    private final ResponderProfileRepository responderProfileRepository;
 
     public SyncService(
             EmergencyRecordRepository emergencyRecordRepository,
             SyncReceiptRepository syncReceiptRepository,
             AuditService auditService,
             Clock clock) {
+        this(emergencyRecordRepository, syncReceiptRepository, auditService, clock, null, null, null, null);
+    }
+
+    @Autowired
+    public SyncService(
+            EmergencyRecordRepository emergencyRecordRepository,
+            SyncReceiptRepository syncReceiptRepository,
+            AuditService auditService,
+            Clock clock,
+            VolunteerAssignmentRepository assignmentRepository,
+            VolunteerResponseHistoryRepository historyRepository,
+            UserRepository userRepository,
+            ResponderProfileRepository responderProfileRepository) {
         this.emergencyRecordRepository = emergencyRecordRepository;
         this.syncReceiptRepository = syncReceiptRepository;
         this.auditService = auditService;
         this.clock = clock;
+        this.assignmentRepository = assignmentRepository;
+        this.historyRepository = historyRepository;
+        this.userRepository = userRepository;
+        this.responderProfileRepository = responderProfileRepository;
     }
 
     @Transactional
@@ -93,7 +125,6 @@ public class SyncService {
         Instant createdTimestamp = request.originCreatedAt() != null ? request.originCreatedAt() : now;
         String cleanLocationNote = normalizeOptionalText(request.locationNote());
 
-        // Server synchronization never fabricates or grants responder acknowledgement/verification.
         EmergencyRecordEntity savedEmergency = emergencyRecordRepository.save(new EmergencyRecordEntity(
                 UUID.randomUUID(),
                 request.originMessageId(),
@@ -145,15 +176,48 @@ public class SyncService {
                 .findByOriginMessageIdAndOriginDeviceId(receipt.getMessageId(), receipt.getOriginDeviceId())
                 .orElse(null);
 
+        VolunteerAssignmentEntity latestAssignment = (emergency != null && assignmentRepository != null)
+                ? assignmentRepository.findFirstByEmergencyIdOrderByAssignedAtDesc(emergency.getId()).orElse(null)
+                : null;
+
+        AssignmentStatus assignmentStatus = latestAssignment != null ? latestAssignment.getAssignmentStatus() : null;
+        String volunteerEmail = (latestAssignment != null && userRepository != null)
+                ? userRepository.findById(latestAssignment.getVolunteerUserId()).map(UserEntity::getEmail).orElse(null)
+                : null;
+        Instant assignmentUpdatedAt = latestAssignment != null ? latestAssignment.getUpdatedAt() : null;
+        boolean verified = latestAssignment != null
+                && responderProfileRepository != null
+                && responderProfileRepository.findByUserId(latestAssignment.getVolunteerUserId())
+                        .map(p -> p.getVerificationStatus() == ResponderVerificationStatus.VERIFIED)
+                        .orElse(false);
+
+        List<ResponseHistoryItemResponse> history = (latestAssignment != null && historyRepository != null)
+                ? historyRepository.findByAssignmentIdOrderByOccurredAtAscRecordedAtAsc(latestAssignment.getId())
+                        .stream()
+                        .map(h -> new ResponseHistoryItemResponse(
+                                h.getId(),
+                                h.getFromStatus(),
+                                h.getToStatus(),
+                                h.getNote(),
+                                h.getActorUserId(),
+                                h.getOccurredAt(),
+                                h.getRecordedAt()))
+                        .toList()
+                : List.of();
+
         return new SyncStatusResponse(
                 receipt.getMessageId(),
                 receipt.getOriginDeviceId(),
                 receipt.getSyncStatus(),
                 emergency != null ? emergency.getId() : null,
                 emergency != null ? emergency.getEmergencyStatus() : null,
-                false,
+                verified,
                 receipt.getReceivedAt(),
-                receipt.getProcessedAt());
+                receipt.getProcessedAt(),
+                assignmentStatus,
+                volunteerEmail,
+                assignmentUpdatedAt,
+                history);
     }
 
     private void validateCoordinates(EmergencySyncRequest request) {

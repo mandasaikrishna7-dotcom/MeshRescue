@@ -9,6 +9,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.meshrescue.api.assignment.VolunteerAssignmentRepository;
+import com.meshrescue.api.assignment.VolunteerResponseHistoryRepository;
 import com.meshrescue.api.audit.AuditEventRepository;
 import com.meshrescue.api.emergency.EmergencyCategory;
 import com.meshrescue.api.emergency.EmergencyRecordRepository;
@@ -62,6 +64,8 @@ class RescueApiIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private JwtTokenService jwtTokenService;
     @Autowired private EmergencyRecordRepository emergencyRecordRepository;
+    @Autowired private VolunteerAssignmentRepository assignmentRepository;
+    @Autowired private VolunteerResponseHistoryRepository historyRepository;
     @Autowired private SyncReceiptRepository syncReceiptRepository;
     @Autowired private AuditEventRepository auditEventRepository;
     @Autowired private ResponderProfileRepository responderProfileRepository;
@@ -74,6 +78,8 @@ class RescueApiIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        historyRepository.deleteAll();
+        assignmentRepository.deleteAll();
         auditEventRepository.deleteAll();
         syncReceiptRepository.deleteAll();
         emergencyRecordRepository.deleteAll();

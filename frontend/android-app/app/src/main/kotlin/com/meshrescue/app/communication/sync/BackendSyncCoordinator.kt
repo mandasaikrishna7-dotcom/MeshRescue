@@ -60,6 +60,56 @@ class BackendSyncCoordinator(
     backendSyncDao.resetAuthBlockedRetries(clock())
   }
 
+  /**
+   * Refreshes citizen gateway response & volunteer assignment metadata from
+   * `GET /api/v1/sync/status/{originMessageId}` so citizens see assigned volunteer updates even
+   * after returning offline.
+   */
+  suspend fun refreshCitizenSyncedStatuses(): Int =
+    executionMutex.withLock {
+      if (!connectivityObserver.refresh() || baseUrlProvider().isNullOrBlank()) return@withLock 0
+      val authState = authProvider.getValidBearerToken()
+      if (authState !is BackendAuthState.Authenticated) return@withLock 0
+
+      val records = backendSyncDao.getSyncedRecordsForStatusRefresh(maxBatchSize)
+      if (records.isEmpty()) return@withLock 0
+
+      var updatedCount = 0
+      for (record in records) {
+        when (val statusRes = apiClient.getSyncStatus(record.originMessageId, authState.bearerToken)) {
+          is BackendSyncStatusResult.Found -> {
+            val dto = statusRes.response
+            val now = clock()
+            val updatedAtMs =
+              dto.assignmentUpdatedAt?.let {
+                try {
+                  Instant.parse(it).toEpochMilli()
+                } catch (_: Exception) {
+                  null
+                }
+              }
+            val changed =
+              dto.assignmentStatus != record.assignmentStatus ||
+                dto.assignedVolunteerEmail != record.assignedVolunteerLabel
+            if (changed) {
+              backendSyncDao.upsert(
+                record.copy(
+                  assignmentStatus = dto.assignmentStatus,
+                  assignedVolunteerLabel = dto.assignedVolunteerEmail,
+                  assignmentUpdatedAtEpochMs = updatedAtMs ?: now,
+                  updatedAtEpochMs = now,
+                ),
+              )
+              updatedCount++
+            }
+          }
+          is BackendSyncStatusResult.AuthRequired -> break
+          else -> Unit
+        }
+      }
+      updatedCount
+    }
+
   suspend fun synchronizePending(): BackendSyncBatchResult =
     executionMutex.withLock {
       val now = clock()

@@ -1,5 +1,5 @@
 import React from "react";
-import type { EmergencySeverity, EmergencyStatus, SyncStatus } from "../../types/api";
+import type { AssignmentStatus, EmergencySeverity, EmergencyStatus, SyncStatus } from "../../types/api";
 
 export function formatUtcTimestamp(iso: string | null | undefined): string {
   if (!iso) return "—";
@@ -22,6 +22,18 @@ export const EmergencyStatusBadge: React.FC<{ status: EmergencyStatus }> = ({ st
         ? "badge-blue"
         : status === "CANCELLED"
           ? "badge-muted"
+          : "badge-amber";
+  return <span className={`badge ${variant}`}>{status}</span>;
+};
+
+export const AssignmentStatusBadge: React.FC<{ status: AssignmentStatus }> = ({ status }) => {
+  const variant =
+    status === "RESOLVED"
+      ? "badge-teal"
+      : status === "ACCEPTED" || status === "EN_ROUTE" || status === "ARRIVED"
+        ? "badge-blue"
+        : status === "REJECTED" || status === "CANCELLED"
+          ? "badge-red"
           : "badge-amber";
   return <span className={`badge ${variant}`}>{status}</span>;
 };

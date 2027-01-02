@@ -1,5 +1,6 @@
 package com.meshrescue.api.emergency;
 
+import com.meshrescue.api.assignment.EmergencyAssignmentSummaryResponse;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -17,9 +18,17 @@ public record EmergencyRecordResponse(
         EmergencyStatus emergencyStatus,
         boolean responderVerified,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        EmergencyAssignmentSummaryResponse activeAssignment) {
 
     public static EmergencyRecordResponse fromEntity(EmergencyRecordEntity entity) {
+        return fromEntity(entity, null);
+    }
+
+    public static EmergencyRecordResponse fromEntity(
+            EmergencyRecordEntity entity,
+            EmergencyAssignmentSummaryResponse assignment) {
+        boolean verified = assignment != null && assignment.responderVerified();
         return new EmergencyRecordResponse(
                 entity.getId(),
                 entity.getOriginMessageId(),
@@ -32,8 +41,9 @@ public record EmergencyRecordResponse(
                 entity.getLongitude(),
                 entity.getDetails(),
                 entity.getEmergencyStatus(),
-                false,
+                verified,
                 entity.getCreatedAt(),
-                entity.getUpdatedAt());
+                entity.getUpdatedAt(),
+                assignment);
     }
 }

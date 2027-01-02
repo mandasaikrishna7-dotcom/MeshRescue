@@ -14,25 +14,34 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 
 /**
- * WorkManager worker draining eligible pending backend emergency sync records whenever internet
- * connectivity is satisfied. Survives process restarts without touching offline mesh queues.
+ * WorkManager worker draining eligible pending backend emergency sync records, citizen status
+ * refreshes, and offline volunteer assignment updates whenever internet connectivity is satisfied.
  */
 class BackendSyncWorker(
   appContext: Context,
   workerParams: WorkerParameters,
   private val coordinatorOverride: BackendSyncCoordinator? = null,
+  private val assignmentCoordinatorOverride: BackendAssignmentSyncCoordinator? = null,
 ) : CoroutineWorker(appContext, workerParams) {
 
   constructor(appContext: Context, workerParams: WorkerParameters) : this(
     appContext = appContext,
     workerParams = workerParams,
     coordinatorOverride = null,
+    assignmentCoordinatorOverride = null,
   )
 
   override suspend fun doWork(): Result =
     try {
-      val coordinator =
-        coordinatorOverride ?: applicationContext.meshRescueContainer().backendSyncCoordinator
+      val container =
+        if (coordinatorOverride == null || assignmentCoordinatorOverride == null) {
+          applicationContext.meshRescueContainer()
+        } else {
+          null
+        }
+      val coordinator = coordinatorOverride ?: container!!.backendSyncCoordinator
+      val assignmentCoordinator = assignmentCoordinatorOverride ?: container?.backendAssignmentSyncCoordinator
+
       var batchResult = coordinator.synchronizePending()
       var batches = 1
       while (batches < MAX_BATCHES_PER_WORK &&
@@ -45,8 +54,15 @@ class BackendSyncWorker(
         batchResult = coordinator.synchronizePending()
         batches++
       }
+
+      coordinator.refreshCitizenSyncedStatuses()
+      assignmentCoordinator?.syncPendingResponses()
+      assignmentCoordinator?.refreshAssignedMissions()
+
+      val hasPendingResponses = assignmentCoordinator?.hasPendingResponses() == true
       when {
-        batchResult.deferredOffline || batchResult.requiresWorkManagerRetry -> Result.retry()
+        batchResult.deferredOffline || batchResult.requiresWorkManagerRetry || hasPendingResponses ->
+          Result.retry()
         else -> Result.success()
       }
     } catch (cancel: CancellationException) {

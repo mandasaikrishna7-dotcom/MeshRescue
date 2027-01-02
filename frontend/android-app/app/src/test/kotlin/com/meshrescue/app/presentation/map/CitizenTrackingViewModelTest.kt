@@ -297,6 +297,43 @@ class CitizenTrackingViewModelTest {
 
       job.cancel()
     }
+
+  @Test
+  fun cachedAssignmentAndVolunteerLabel_remainVisibleOffline() = runTest {
+    val repo = TrackingFakeEmergencyRepository()
+    repo.setRequests(listOf(sampleSos("req-asgn-1", MeshDeliveryState.SYNCED_TO_GATEWAY)))
+    repo.setBackendSync(
+      BackendSyncRecord(
+        emergencyRequestId = "req-asgn-1",
+        originMessageId = "msg-req-asgn-1",
+        originDeviceId = "citizen-dev",
+        syncState = BackendSyncState.SYNCED_TO_GATEWAY,
+        lastHttpStatus = 201,
+        serverReceiptId = "srv-receipt-asgn",
+        syncedAtEpochMs = 1_735_700_050_000L,
+        updatedAtEpochMs = 1_735_700_060_000L,
+        assignmentStatus = "EN_ROUTE",
+        assignedVolunteerLabel = "volunteer1@meshrescue.org",
+        assignmentUpdatedAtEpochMs = 1_735_700_060_000L,
+      ),
+    )
+
+    val isOnline = MutableStateFlow(false)
+    val detailVm =
+      RequestDetailViewModel(
+        requestId = "req-asgn-1",
+        emergencyRepository = repo,
+        internetConnectedFlow = isOnline,
+      )
+    val job = backgroundScope.launch(testDispatcher) { detailVm.uiState.collect() }
+
+    val pres = detailVm.uiState.value.item!!.presentation
+    assertNotNull(pres.backendSync)
+    assertEquals("En Route", pres.backendSync!!.assignmentStatusLabel)
+    assertEquals("volunteer1@meshrescue.org", pres.backendSync!!.assignedVolunteerLabel)
+
+    job.cancel()
+  }
 }
 
 private class TrackingFakeEmergencyRepository : EmergencyRepository {
