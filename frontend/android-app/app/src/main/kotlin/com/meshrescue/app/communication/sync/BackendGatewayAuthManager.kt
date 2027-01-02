@@ -32,6 +32,7 @@ class BackendGatewayAuthManager(
   private val authApiClient: BackendAuthApiClient,
   private val onAuthenticationReady: suspend () -> Unit,
   private val scheduleBackgroundSync: () -> Unit,
+  private val synchronizePendingNow: (suspend () -> BackendSyncBatchResult)? = null,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
   private val operationMutex = Mutex()
@@ -152,6 +153,81 @@ class BackendGatewayAuthManager(
           statusMessage = "Signed out of backend gateway. Offline SOS & mesh remain active.",
           errorMessage = null,
         )
+      }
+    }
+  }
+
+  suspend fun syncPendingNow() {
+    operationMutex.withLock {
+      val syncAction = synchronizePendingNow
+      if (syncAction == null) {
+        scheduleBackgroundSync()
+        _uiState.update {
+          it.copy(
+            statusMessage = "Background sync scheduled.",
+            errorMessage = null,
+          )
+        }
+        return@withLock
+      }
+      _uiState.update { it.copy(isWorking = true, statusMessage = null, errorMessage = null) }
+      val result = syncAction()
+      val refreshedAuth = tokenStore.getValidBearerToken()
+      val isAuthValid = refreshedAuth is BackendAuthState.Authenticated
+      val isExpired = refreshedAuth is BackendAuthState.Expired
+      when {
+        result.deferredOffline ->
+          _uiState.update {
+            it.copy(
+              isWorking = false,
+              isAuthenticated = isAuthValid,
+              isTokenExpired = isExpired,
+              statusMessage = null,
+              errorMessage = "Internet or backend URL unavailable. Local SOS remains queued.",
+            )
+          }
+        result.authRequiredCount > 0 ->
+          _uiState.update {
+            it.copy(
+              isWorking = false,
+              isAuthenticated = isAuthValid,
+              isTokenExpired = isExpired,
+              statusMessage = null,
+              errorMessage = "Authentication required or session expired. Sign in to sync pending SOS.",
+            )
+          }
+        result.attemptedCount == 0 && result.retryScheduledCount == 0 ->
+          _uiState.update {
+            it.copy(
+              isWorking = false,
+              isAuthenticated = isAuthValid,
+              isTokenExpired = isExpired,
+              statusMessage = "No pending local emergencies waiting to upload.",
+              errorMessage = null,
+            )
+          }
+        result.syncedCount > 0 || result.duplicateCount > 0 ->
+          _uiState.update {
+            it.copy(
+              isWorking = false,
+              isAuthenticated = isAuthValid,
+              isTokenExpired = isExpired,
+              statusMessage =
+                "Uploaded ${result.syncedCount} new, ${result.duplicateCount} duplicate emergency record(s).",
+              errorMessage = null,
+            )
+          }
+        else ->
+          _uiState.update {
+            it.copy(
+              isWorking = false,
+              isAuthenticated = isAuthValid,
+              isTokenExpired = isExpired,
+              statusMessage = null,
+              errorMessage =
+                "Sync deferred (${result.retryScheduledCount} retry, ${result.permanentFailureCount} permanent). Local SOS data preserved.",
+            )
+          }
       }
     }
   }

@@ -9,6 +9,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.meshrescue.api.audit.AuditEventRepository;
+import com.meshrescue.api.emergency.EmergencyCategory;
+import com.meshrescue.api.emergency.EmergencyRecordRepository;
+import com.meshrescue.api.emergency.EmergencySeverity;
+import com.meshrescue.api.synchronization.EmergencySyncRequest;
+import com.meshrescue.api.synchronization.SyncReceiptRepository;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import java.nio.charset.StandardCharsets;
@@ -57,11 +62,15 @@ class AuthControllerIntegrationTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private UserRepository userRepository;
     @Autowired private AuditEventRepository auditEventRepository;
+    @Autowired private EmergencyRecordRepository emergencyRecordRepository;
+    @Autowired private SyncReceiptRepository syncReceiptRepository;
     @Autowired private PasswordEncoder passwordEncoder;
 
     @BeforeEach
     void ensureCleanNonBootstrapUsers() {
         auditEventRepository.deleteAll();
+        syncReceiptRepository.deleteAll();
+        emergencyRecordRepository.deleteAll();
         userRepository.findAll().stream()
                 .filter(u -> !ADMIN_EMAIL.equalsIgnoreCase(u.getEmail()))
                 .forEach(userRepository::delete);
@@ -231,5 +240,84 @@ class AuthControllerIntegrationTest {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("UP"));
+    }
+
+    @Test
+    void citizenSync_persistsIdempotentlyAndIsVisibleToAdminEndpoints() throws Exception {
+        MvcResult citReg = mockMvc.perform(post("/api/v1/auth/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                new RegisterRequest("cit-flow@meshrescue.org", "CitizenFlowPass!1"))))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String citizenJwt = objectMapper.readTree(citReg.getResponse().getContentAsString())
+                .get("accessToken").asText();
+
+        UUID msgId = UUID.randomUUID();
+        EmergencySyncRequest syncReq = new EmergencySyncRequest(
+                msgId,
+                "a1b2c3d4e5f607081122334455667788",
+                EmergencyCategory.RESCUE,
+                EmergencySeverity.CRITICAL,
+                4,
+                "Harbor Block B",
+                null,
+                null,
+                "Water rising in stairwell",
+                Instant.parse("2027-01-02T00:00:00Z"));
+
+        MvcResult firstSync = mockMvc.perform(post("/api/v1/sync/emergencies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + citizenJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(syncReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.outcome").value("ACCEPTED"))
+                .andExpect(jsonPath("$.syncStatus").value("SYNCED_TO_GATEWAY"))
+                .andReturn();
+        String emergencyId = objectMapper.readTree(firstSync.getResponse().getContentAsString())
+                .get("emergencyId").asText();
+
+        // Retry with same originMessageId + originDeviceId -> 200 DUPLICATE, still 1 record
+        mockMvc.perform(post("/api/v1/sync/emergencies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + citizenJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(syncReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("DUPLICATE"))
+                .andExpect(jsonPath("$.emergencyId").value(emergencyId));
+        assertThat(emergencyRecordRepository.count()).isEqualTo(1L);
+
+        // Citizen cannot read /api/v1/emergencies/{id}
+        mockMvc.perform(get("/api/v1/emergencies/{id}", emergencyId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + citizenJwt))
+                .andExpect(status().isForbidden());
+
+        // Admin logs in and views synced emergency list, detail, and sync status
+        MvcResult adminLogin = mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new LoginRequest(ADMIN_EMAIL, ADMIN_PASSWORD))))
+                .andExpect(status().isOk())
+                .andReturn();
+        String adminJwt = objectMapper.readTree(adminLogin.getResponse().getContentAsString())
+                .get("accessToken").asText();
+
+        mockMvc.perform(get("/api/v1/emergencies")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(emergencyId))
+                .andExpect(jsonPath("$.content[0].locationNote").value("Harbor Block B"))
+                .andExpect(jsonPath("$.content[0].responderVerified").value(false));
+
+        mockMvc.perform(get("/api/v1/emergencies/{id}", emergencyId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.originMessageId").value(msgId.toString()))
+                .andExpect(jsonPath("$.details").value("Water rising in stairwell"));
+
+        mockMvc.perform(get("/api/v1/sync/status/{messageId}", msgId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.syncStatus").value("SYNCED_TO_GATEWAY"));
     }
 }

@@ -78,6 +78,7 @@ fun SettingsRouteScreen(
       onSignInBackend = viewModel::onSignInBackend,
       onRegisterCitizenBackend = viewModel::onRegisterCitizenBackend,
       onSignOutBackend = viewModel::onSignOutBackend,
+      onSyncPendingNow = viewModel::onSyncPendingNow,
     )
   }
 }
@@ -93,6 +94,7 @@ internal fun SettingsScreen(
   onSignInBackend: (String, String) -> Unit = { _, _ -> },
   onRegisterCitizenBackend: (String, String) -> Unit = { _, _ -> },
   onSignOutBackend: () -> Unit = {},
+  onSyncPendingNow: () -> Unit = {},
 ) {
   val colors = MeshTheme.colors
 
@@ -170,6 +172,7 @@ internal fun SettingsScreen(
       onSignInBackend = onSignInBackend,
       onRegisterCitizenBackend = onRegisterCitizenBackend,
       onSignOutBackend = onSignOutBackend,
+      onSyncPendingNow = onSyncPendingNow,
     )
 
     Spacer(modifier = Modifier.height(MeshSpacing.lg))
@@ -279,6 +282,7 @@ private fun BackendGatewaySectionCard(
   onSignInBackend: (String, String) -> Unit,
   onRegisterCitizenBackend: (String, String) -> Unit,
   onSignOutBackend: () -> Unit,
+  onSyncPendingNow: () -> Unit,
 ) {
   val colors = MeshTheme.colors
   val gateway = uiState.gateway
@@ -376,11 +380,20 @@ private fun BackendGatewaySectionCard(
           style = MaterialTheme.typography.bodySmall,
           color = colors.textPrimary,
         )
-        OutlinedButton(
-          onClick = onSignOutBackend,
-          enabled = !gateway.isWorking,
-        ) {
-          Text("Sign Out of Gateway")
+        Row(horizontalArrangement = Arrangement.spacedBy(MeshSpacing.sm)) {
+          Button(
+            onClick = onSyncPendingNow,
+            enabled = !gateway.isWorking,
+            colors = ButtonDefaults.buttonColors(containerColor = colors.safeTeal),
+          ) {
+            Text(if (gateway.isWorking) "Syncing..." else "Sync Pending SOS")
+          }
+          OutlinedButton(
+            onClick = onSignOutBackend,
+            enabled = !gateway.isWorking,
+          ) {
+            Text("Sign Out")
+          }
         }
       } else {
         OutlinedTextField(

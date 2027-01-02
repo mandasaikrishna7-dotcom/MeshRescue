@@ -361,6 +361,7 @@ class AppContainer(context: Context) {
       authApiClient = backendAuthApiClient,
       onAuthenticationReady = { backendSyncCoordinator.onAuthenticationRestored() },
       scheduleBackgroundSync = { backendSyncScheduler.scheduleSync() },
+      synchronizePendingNow = { backendSyncCoordinator.synchronizePending() },
     )
   }
 

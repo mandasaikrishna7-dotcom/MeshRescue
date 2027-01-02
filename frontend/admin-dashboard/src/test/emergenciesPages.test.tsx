@@ -160,4 +160,118 @@ describe("EmergenciesListPage and EmergencyDetailPage", () => {
       expect(screen.getAllByText("SYNCED_TO_GATEWAY").length).toBeGreaterThanOrEqual(1);
     });
   });
+
+  it("navigates from synced emergency list row to EmergencyDetailPage and displays details", async () => {
+    seedOperatorSession("ADMIN");
+    const recordId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const originMessageId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/auth/me")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userId: "11111111-1111-4111-8111-111111111111",
+              email: "admin@meshrescue.org",
+              role: "ADMIN",
+              enabled: true,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith(`/api/v1/emergencies/${recordId}`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: recordId,
+              originMessageId,
+              originDeviceId: "android-citizen-01",
+              category: "MEDICAL",
+              severity: "CRITICAL",
+              affectedPeople: 2,
+              locationNote: "Sector 12 Clinic",
+              latitude: null,
+              longitude: null,
+              details: "Insulin and trauma dressings urgent",
+              emergencyStatus: "SAVED_LOCALLY",
+              responderVerified: false,
+              createdAt: "2027-01-02T00:00:00Z",
+              updatedAt: "2027-01-02T00:00:05Z",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith(`/api/v1/sync/status/${originMessageId}`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              messageId: originMessageId,
+              originDeviceId: "android-citizen-01",
+              syncStatus: "SYNCED_TO_GATEWAY",
+              emergencyId: recordId,
+              emergencyStatus: "SAVED_LOCALLY",
+              responderVerified: false,
+              receivedAt: "2027-01-02T00:00:04Z",
+              processedAt: "2027-01-02T00:00:05Z",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            content: [
+              {
+                id: recordId,
+                originMessageId,
+                originDeviceId: "android-citizen-01",
+                category: "MEDICAL",
+                severity: "CRITICAL",
+                affectedPeople: 2,
+                locationNote: "Sector 12 Clinic",
+                latitude: null,
+                longitude: null,
+                details: "Insulin and trauma dressings urgent",
+                emergencyStatus: "SAVED_LOCALLY",
+                responderVerified: false,
+                createdAt: "2027-01-02T00:00:00Z",
+                updatedAt: "2027-01-02T00:00:05Z",
+              },
+            ],
+            page: 0,
+            size: 20,
+            totalElements: 1,
+            totalPages: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/emergencies"]}>
+        <AuthProvider initialFetchImpl={fetchMock as unknown as typeof fetch}>
+          <Routes>
+            <Route path="/emergencies" element={<EmergenciesListPage />} />
+            <Route path="/emergencies/:id" element={<EmergencyDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Sector 12 Clinic")).toBeInTheDocument();
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("link", { name: /^View$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Insulin and trauma dressings urgent")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("SYNCED_TO_GATEWAY").length).toBeGreaterThanOrEqual(1);
+  });
 });

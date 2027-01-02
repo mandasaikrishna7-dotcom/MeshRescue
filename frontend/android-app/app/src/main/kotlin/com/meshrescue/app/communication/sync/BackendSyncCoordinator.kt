@@ -147,11 +147,11 @@ class BackendSyncCoordinator(
             originDeviceId = candidate.originDeviceId,
             category = emergency.category.name,
             severity = emergency.severity.name,
-            affectedPeople = emergency.affectedPeople,
-            locationNote = emergency.locationNote.trim().ifBlank { null },
+            affectedPeople = emergency.affectedPeople.coerceIn(1, 10_000),
+            locationNote = emergency.locationNote.trim().ifBlank { null }?.take(256),
             latitude = null,
             longitude = null,
-            details = emergency.details.trim(),
+            details = emergency.details.trim().take(2000).ifBlank { "Emergency assistance requested" },
             originCreatedAt = Instant.ofEpochMilli(emergency.createdAtEpochMs).toString(),
           )
 

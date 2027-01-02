@@ -96,4 +96,11 @@ class SettingsViewModel(
       gatewayAuthManager.signOut()
     }
   }
+
+  fun onSyncPendingNow() {
+    gatewayAuthManager ?: return
+    viewModelScope.launch {
+      gatewayAuthManager.syncPendingNow()
+    }
+  }
 }

@@ -33,7 +33,18 @@ class BackendSyncWorker(
     try {
       val coordinator =
         coordinatorOverride ?: applicationContext.meshRescueContainer().backendSyncCoordinator
-      val batchResult = coordinator.synchronizePending()
+      var batchResult = coordinator.synchronizePending()
+      var batches = 1
+      while (batches < MAX_BATCHES_PER_WORK &&
+        !batchResult.deferredOffline &&
+        !batchResult.requiresWorkManagerRetry &&
+        batchResult.authRequiredCount == 0 &&
+        batchResult.attemptedCount > 0 &&
+        coordinator.hasPendingWork()
+      ) {
+        batchResult = coordinator.synchronizePending()
+        batches++
+      }
       when {
         batchResult.deferredOffline || batchResult.requiresWorkManagerRetry -> Result.retry()
         else -> Result.success()
@@ -43,6 +54,10 @@ class BackendSyncWorker(
     } catch (_: Exception) {
       Result.retry()
     }
+
+  companion object {
+    private const val MAX_BATCHES_PER_WORK = 10
+  }
 }
 
 class BackendSyncScheduler(
